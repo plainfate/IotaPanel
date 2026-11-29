@@ -43,12 +43,7 @@ if [ -z "$VERSION" ]; then
 fi
 [ -z "$VERSION" ] && VERSION="0.3.0"
 
-# 默认目标（含本机架构）
-NATIVE_ARCH=$(uname -m)
-case "$NATIVE_ARCH" in
-  x86_64|amd64)  NATIVE_ARCH=amd64 ;;
-  aarch64|arm64) NATIVE_ARCH=arm64 ;;
-esac
+# 默认目标（全部平台；本机架构由 go env 判断，见文件末尾）
 if [ -z "$TARGETS" ]; then
   TARGETS="linux-amd64,linux-arm64,windows-amd64,darwin-amd64"
 fi
@@ -57,15 +52,15 @@ export PATH=$PATH:/usr/local/go/bin
 export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
 mkdir -p dist
 
-# 每个平台的内嵌插件列表：
-#   linux:   全部插件（含终端）
-#   darwin:  不含终端（pty 仅 unix，但终端暂只内嵌 Linux 包）
-#   windows: 仅纯标准库插件
+# 每个平台的内嵌插件列表。
+# 判定依据是「这个插件在该平台能不能编译、编出来有没有意义」：
+#   - terminal 依赖伪终端（creack/pty），Windows 没有 PTY，装进去只会得到一张「请改用 SSH」的页面
+#   - file-manager / resource-monitor / https-front / mcp-agent 三平台均可编译，且各自做了平台分支
 plugin_list() {
   case "$1" in
     linux-*)   echo "file-manager resource-monitor hello terminal https-front mcp-agent" ;;
-    darwin-*)  echo "file-manager resource-monitor hello https-front mcp-agent" ;;
-    windows-*) echo "hello" ;;
+    darwin-*)  echo "file-manager resource-monitor hello terminal https-front mcp-agent" ;;
+    windows-*) echo "file-manager resource-monitor hello https-front mcp-agent" ;;
     *)         echo "file-manager resource-monitor hello" ;;
   esac
 }
@@ -121,10 +116,17 @@ for t in ${TARGETS//,/ }; do
   pack_platform "$t"
 done
 
-# 恢复本机架构的 bin/panel（避免交叉编译产物留在本地无法运行）
+# 恢复本机平台的 bin/panel（避免交叉编译产物留在本地无法运行）
+# 用 go env 而不是 uname：uname 只反映内核，在 Windows(Git Bash)/macOS 上会把
+# 「本机」错判成 linux，最后在 bin/ 里留下一个跑不起来的二进制。
 echo ""
-echo "==> 恢复本机架构 ($NATIVE_ARCH) 的 bin/panel …"
-GOOS=linux GOARCH="$NATIVE_ARCH" PLUGINS="file-manager resource-monitor hello terminal https-front mcp-agent" ./build.sh > /tmp/mp-build-native.log 2>&1 || true
+HOST_OS="$(go env GOOS)"
+HOST_ARCH="$(go env GOARCH)"
+echo "==> 恢复本机平台 ($HOST_OS/$HOST_ARCH) 的 bin/panel …"
+GOOS="$HOST_OS" GOARCH="$HOST_ARCH" PLUGINS="file-manager resource-monitor hello terminal https-front mcp-agent" ./build.sh > /tmp/mp-build-native.log 2>&1 || {
+  echo "    警告: 本机平台构建失败，日志见 /tmp/mp-build-native.log" >&2
+  tail -5 /tmp/mp-build-native.log >&2 || true
+}
 
 echo ""
 echo "✅ 打包完成，产物位于 dist/"

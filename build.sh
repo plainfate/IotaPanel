@@ -30,14 +30,27 @@ mkdir -p internal/embed/plugins
 # 编译 Go 插件
 # 插件支持任意语言：把对应产物放进 plugins/<name>/bin/ 并在 manifest 声明入口即可。
 # 内嵌前 gzip 压缩（-k 保留源文件），二进制体积更小；安装时核心自动解压。
+#
+# 平台后缀：Windows 目标的插件入口必须是 .exe，否则核心 exec 时报
+# 「executable file not found in %PATH%」——文件名没有 .exe 时 Windows 不会当可执行文件。
+# 内嵌的 manifest 是拷贝件，这里同步改写它的 command 行，保证「manifest 声明什么、磁盘上就是什么」。
+BINEXT=""
+TARGET_OS="$(GOOS="${GOOS:-}" "$GO" env GOOS)"
+if [ "$TARGET_OS" = "windows" ]; then
+  BINEXT=".exe"
+fi
 for p in $PLUGINS; do
   [ -d "plugins/$p" ] || { echo "跳过不存在的插件: $p"; continue; }
   echo "[2/4] 编译并压缩插件: $p"
   mkdir -p "internal/embed/plugins/$p/bin"
-  (cd "plugins/$p" && "$GO" build -trimpath -ldflags="-s -w" -o "../../internal/embed/plugins/$p/bin/$p" .)
-  gzip -9 -k -f "internal/embed/plugins/$p/bin/$p"
-  rm -f "internal/embed/plugins/$p/bin/$p"   # 只保留 .gz，核心安装时解压
+  (cd "plugins/$p" && "$GO" build -trimpath -ldflags="-s -w" -o "../../internal/embed/plugins/$p/bin/$p$BINEXT" .)
+  gzip -9 -k -f "internal/embed/plugins/$p/bin/$p$BINEXT"
+  rm -f "internal/embed/plugins/$p/bin/$p$BINEXT"   # 只保留 .gz，核心安装时解压
   cp "plugins/$p/manifest.yaml" "internal/embed/plugins/$p/manifest.yaml"
+  if [ -n "$BINEXT" ]; then
+    # 只改「command: bin/<name>」这一行的后缀，保留行尾注释
+    sed -i -E "s#^(command:[[:space:]]*bin/${p})([[:space:]]|\$)#\1${BINEXT}\2#" "internal/embed/plugins/$p/manifest.yaml"
+  fi
 done
 
 # 编译面板核心

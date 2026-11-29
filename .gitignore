@@ -1,7 +1,13 @@
 # 构建产物
 /bin/
 /dist/
-/internal/embed/plugins/
+/*.exe
+# go build 不指定 -o 时会把插件二进制丢在仓库根目录（历史遗留的 file-manager 即属此类）
+/file-manager
+
+# 内嵌插件包由 build.sh 生成；保留目录本身，否则 go:embed all:plugins 在干净 clone 上直接编译失败
+/internal/embed/plugins/*
+!/internal/embed/plugins/.keep
 
 # 本地开发数据
 /dev-home/
