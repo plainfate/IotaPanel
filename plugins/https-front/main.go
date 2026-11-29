@@ -709,12 +709,17 @@ func buildProxy(cfg *Config) (http.Handler, error) {
 func ensureSelfSigned(dir, domain string) (string, string, error) {
 	certFile := filepath.Join(dir, "cert.pem")
 	keyFile := filepath.Join(dir, "key.pem")
+	wantDNS, wantIPs := selfSignedSANs(domain)
 	if pair, err := tls.LoadX509KeyPair(certFile, keyFile); err == nil {
 		switch leaf := leafCert(&pair); {
 		case leaf == nil:
 			log.Printf("[https-front] 现有自签证书无法解析，重新生成")
 		case time.Until(leaf.NotAfter) <= 24*time.Hour:
 			log.Printf("[https-front] 自签证书已过期或 24 小时内到期（%s），重新生成", leaf.NotAfter.Format("2006-01-02"))
+		case !certCoversAddrs(leaf, wantIPs):
+			// 旧版本生成的自签证书只有 CN、没有 SAN。现代客户端（Chromium / Node / .NET）
+			// 不再回退到 CN 校验，这种证书即使导入信任库也会报 ERR_CERT_AUTHORITY_INVALID。
+			log.Printf("[https-front] 现有自签证书缺少当前地址的 SAN（旧版生成），重新生成")
 		default:
 			return certFile, keyFile, nil
 		}
@@ -738,9 +743,10 @@ func ensureSelfSigned(dir, domain string) (string, string, error) {
 		NotAfter:     time.Now().Add(825 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	for _, d := range splitDomains(domain) {
-		tmpl.DNSNames = append(tmpl.DNSNames, d)
+		// 这两个字段就是「能不能被客户端接受」的关键：没有 SAN 的证书在
+		// Chromium/Node/.NET 上会被直接判为无效，与是否导入信任库无关。
+		DNSNames:    wantDNS,
+		IPAddresses: wantIPs,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -759,6 +765,103 @@ func ensureSelfSigned(dir, domain string) (string, string, error) {
 		return "", "", fmt.Errorf("写入自签私钥 %s 失败: %w", keyFile, err)
 	}
 	return certFile, keyFile, nil
+}
+
+// selfSignedSANs 汇总自签证书应当覆盖的名字。
+//
+// 为什么必须写 SAN：现代客户端（Chromium / Node / .NET 这一套）早已不再回退到 CN 校验，
+// 证书里没有 subjectAltName 时，即便把它导入系统信任库，握手后仍会报
+// ERR_CERT_AUTHORITY_INVALID / 主机名不匹配——表现就是「配置全对、客户端死活连不上」。
+// 覆盖范围取「本机所有在用的地址 + 回环 + 主机名 + 配置里填的域名」，
+// 这样用 IP、主机名、localhost 三种写法访问都能通过校验。
+func selfSignedSANs(domain string) (dns []string, ips []net.IP) {
+	dns = []string{"localhost"}
+	ips = []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}
+	if h, err := os.Hostname(); err == nil && h != "" && h != "localhost" {
+		dns = append(dns, h)
+	}
+	for _, d := range splitDomains(domain) {
+		// 配置里写的是 IP 就得进 IPAddresses：放进 DNSNames 依然匹配不上
+		if ip := net.ParseIP(d); ip != nil {
+			ips = append(ips, ip)
+		} else {
+			dns = append(dns, d)
+		}
+	}
+	ifaces, err := net.Interfaces()
+	if err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, a := range addrs {
+				var ip net.IP
+				switch v := a.(type) {
+				case *net.IPNet:
+					ip = v.IP
+				case *net.IPAddr:
+					ip = v.IP
+				}
+				// 链路本地地址（fe80::）对客户端没意义，不进证书
+				if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+					continue
+				}
+				ips = append(ips, ip)
+			}
+		}
+	}
+	return dedupeStrings(dns), dedupeIPs(ips)
+}
+
+// certCoversAddrs 判断现有证书是否还覆盖本机当前地址。
+// 只认「一个都没覆盖」为需要重签：旧版证书完全没有 SAN 时会被这里判掉，
+// 而本机换 IP 但仍有主机名/回环可用时不会反复重签（每次重签都要用户重新信任，很烦）。
+func certCoversAddrs(leaf *x509.Certificate, want []net.IP) bool {
+	if leaf == nil || len(leaf.IPAddresses) == 0 {
+		return false
+	}
+	for _, w := range want {
+		for _, got := range leaf.IPAddresses {
+			if got.Equal(w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+func dedupeIPs(in []net.IP) []net.IP {
+	seen := make(map[string]bool, len(in))
+	out := make([]net.IP, 0, len(in))
+	for _, ip := range in {
+		if ip == nil {
+			continue
+		}
+		k := ip.String()
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, ip)
+	}
+	return out
 }
 
 // leafCert 取证书叶子：新版 Go 的 LoadX509KeyPair 会填好 Leaf，否则自行解析首张证书。

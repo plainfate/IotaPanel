@@ -190,17 +190,31 @@ var noAuthPlugins = map[string]bool{
 }
 
 // handlePluginGateway 插件网关入口：默认需面板登录；
-// 白名单插件声明 auth: none 且请求为 POST /p/<name>/mcp 时免面板登录
+// 白名单插件声明 auth: none 且请求打到 /p/<name>/mcp 时免面板登录
 // （由插件自身 Bearer 令牌鉴权，供 MCP 客户端直连；页面与其它路径仍走面板登录）。
+//
+// 方法范围按 MCP Streamable HTTP 的实际用法放开：POST 传消息、GET 开 SSE 流、
+// DELETE 结束会话。只放行 POST 会让「用 GET 开流」的客户端一律撞到 401 未登录，
+// 表现为配置文件全对却连不上。鉴权并未放松——这三类请求都由插件校验 Bearer 令牌。
 func (s *Server) handlePluginGateway(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/p/")
 	name, pluginPath, _ := strings.Cut(rest, "/")
 	// 注意：strings.Cut 返回分隔符之后的部分（无前导斜杠），故比较 "mcp"
-	if name != "" && pluginPath == "mcp" && r.Method == http.MethodPost && s.pluginNoAuth(name) {
+	if name != "" && pluginPath == "mcp" && mcpMethodAllowed(r.Method) && s.pluginNoAuth(name) {
 		s.gw.ServeHTTP(w, r)
 		return
 	}
 	s.auth(http.HandlerFunc(s.gw.ServeHTTP))(w, r)
+}
+
+// mcpMethodAllowed 判断该方法是否属于 MCP 端点允许免面板登录的范围。
+func mcpMethodAllowed(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodGet, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 // pluginNoAuth 判断是否为白名单内、且声明了 auth: none 的插件。

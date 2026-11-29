@@ -3,6 +3,17 @@
 本文件记录 IotaPanel 的版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 `主版本.次版本.修订号`。
 
+## [0.3.15] - 2026-11-29
+
+修两个「客户端连不上 MCP」的实症。
+
+### 修复
+
+- **自签证书现在带 SAN**：`selfsigned` 模式生成的证书会把本机所有在用地址、回环地址、主机名与配置里填的域名写进 `subjectAltName`；若检测到旧版生成的无 SAN 证书，会自动重签。
+  此前证书只有 `CN=IotaPanel HTTPS`，而 Chromium / Node / .NET 等客户端早已不回退到 CN 校验，即使把证书导入系统信任库也会报 `net::ERR_CERT_AUTHORITY_INVALID`。MCP 客户端（Cherry Studio 等）因此完全连不上，错误信息也只有一句证书错误，看不出根因。
+- **MCP 端点放开 GET / DELETE**：`/p/<插件>/mcp` 的免面板登录范围按 MCP Streamable HTTP 的实际用法放开为 POST（消息）、GET（SSE 流）、DELETE（结束会话），仍然要求插件自己的 Bearer 令牌。
+  0.3.14 只放行 POST，客户端若用 GET 开流会拿到 401「未登录」。
+
 ## [0.3.14] - 2026-11-29
 
 这一版以「安全加固 + 三平台可用 + 体验修补」为主，没有新增功能模块。

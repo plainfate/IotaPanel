@@ -6,7 +6,7 @@
 
 [Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
-> Current release: **v0.3.14** · building from source requires **Go 1.25+** · License: **Apache-2.0**
+> Current release: **v0.3.15** · building from source requires **Go 1.25+** · License: **Apache-2.0**
 
 ## What it is
 
@@ -53,7 +53,7 @@ PANEL_HOME=/tmp/iotapanel-dev ./bin/panel
 or `127.0.0.1:8787` (loopback only). On an installed system, edit `LISTEN_ADDR` in
 `<install dir>/etc/.env` and run `systemctl restart iotapanel`.
 
-> 🔑 **First-time setup requires a one-time token (since v0.3.14).** It exists so that nobody who
+> 🔑 **First-time setup requires a one-time token (since v0.3.15).** It exists so that nobody who
 > can merely reach the port can create the admin account before the operator opens a browser. On
 > first boot the panel generates the token, stores it as `PANEL_SETUP_TOKEN` in
 > `<install dir>/etc/.env` and prints it **once** to the startup output — it is deliberately
@@ -69,9 +69,9 @@ Match the archive to the server CPU (`x86_64` → `linux-amd64`, `aarch64`/`arm6
 `linux-arm64`); the panel does not detect the architecture for you.
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.14/iotapanel-0.3.14-linux-amd64.tar.gz
-tar xzf iotapanel-0.3.14-linux-amd64.tar.gz
-cd iotapanel-0.3.14-linux-amd64 && bash install.sh -d /data/panel --port 8787
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.15/iotapanel-0.3.15-linux-amd64.tar.gz
+tar xzf iotapanel-0.3.15-linux-amd64.tar.gz
+cd iotapanel-0.3.15-linux-amd64 && bash install.sh -d /data/panel --port 8787
 ```
 
 `install.sh` verifies the published `.sha256` when available and runs the binary's `-version`
@@ -85,7 +85,7 @@ ship no `install.sh`: extract and run `bin/panel.exe` / `bin/panel`.
 ```bash
 ./package.sh                                     # linux-amd64 linux-arm64 windows-amd64 darwin-amd64
 ./package.sh --targets linux-amd64,linux-arm64   # selected targets only
-./package.sh --version 0.3.14                    # custom version string
+./package.sh --version 0.3.15                    # custom version string
 ```
 
 Artifacts land in `dist/` with a `.sha256` file. Linux and macOS archives embed all six plugins;
