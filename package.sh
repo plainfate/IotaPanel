@@ -52,6 +52,18 @@ export PATH=$PATH:/usr/local/go/bin
 export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
 mkdir -p dist
 
+# 打包前自检：shell 脚本必须是 LF。
+# 为什么必须卡这一步：发布包里的 install.sh 会被 Linux 当脚本执行，
+# 一旦带 CRLF，Bash 会报 `set: pipefail: invalid option name` 直接跑不起来，
+# 而 .gitattributes 只约束 git 内部的换行，管不到「工作区里已有的 CRLF 文件被原样 copy 进包」。
+for f in install.sh build.sh package.sh; do
+  if [ -f "$f" ] && grep -qU $'\r' "$f" 2>/dev/null; then
+    echo "错误: $f 含 CRLF 行尾，发布包里它将无法在 Linux 执行。" >&2
+    echo "      修复: sed -i 's/\r$//' $f   或   dos2unix $f" >&2
+    exit 1
+  fi
+done
+
 # 每个平台的内嵌插件列表。
 # 判定依据是「这个插件在该平台能不能编译、编出来有没有意义」：
 #   - terminal 依赖伪终端（creack/pty），Windows 没有 PTY，装进去只会得到一张「请改用 SSH」的页面
