@@ -7,6 +7,8 @@
 > 📌 本项目即 **MicroPanel** 的更名版：原名 MicroPanel（[github.com/plainfate/IotaPanel](https://github.com/plainfate/IotaPanel)），现更名为 **IotaPanel**，遵循 Apache-2.0 许可证。
 > 安装包随更名同步改为 `iotapanel-*`（新版本发布后下载链接生效）。
 
+> 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md)
+
 > **极简微内核 + 进程级隔离 + 按需启动** 的 Linux 服务器应用框架。
 > 它不是传统面板，而是服务器领域的「Chrome 浏览器」——核心只负责开窗口（网关），网页（功能）由社区插件无限创造。
 
@@ -21,7 +23,7 @@
 - **插件仓库**由@BCZZB维护https://iotapanel.plainfate.top/
 - **插件列表**(只做统计请自行审查安全性)由@plainfate列出https://github.com/plainfate/iotapanel-list
 
-> 资源占用、冷启动耗时等数据为 **linux/arm64 · Go 1.27 实测值**，不同平台/Go 版本会略有差异，仅供参考。
+> 资源占用、冷启动耗时等数据为 **linux/arm64 · Go 1.26** 实测值，不同平台/Go 版本会略有差异，仅供参考。
 > 感谢此项目的贡献者@bczzb@li63050a@vexify-coder@vexify-root
 
 ---
@@ -46,6 +48,19 @@ PANEL_HOME=/tmp/mp-dev ./bin/panel
 > **监听地址说明**：`LISTEN_ADDR` 支持三种写法——`:8787` 全部网卡（IPv4+IPv6 双栈，默认）、`0.0.0.0:8787` 仅 IPv4、`127.0.0.1:8787` 仅本机。
 > 改监听地址（已通过 install.sh 安装时）：编辑安装目录 `etc/.env` 中的 `LISTEN_ADDR`，然后 `systemctl restart iotapanel`。
 
+> 🔑 **首次初始化需要令牌（v0.3.12 起）**
+> 为防「任何能连上端口的人在管理员打开浏览器之前抢先建号夺权」，面板首次启动会自动生成一次性**初始化令牌**，
+> 写入 `<安装目录>/etc/.env` 的 `PANEL_SETUP_TOKEN`，并在启动日志中打印一次。首次打开向导页填入即可。
+> 初始化完成后令牌立即作废（`.env` 中该行被清空）。若一时找不到令牌：
+> ```bash
+> grep PANEL_SETUP_TOKEN <安装目录>/etc/.env     # 直接读配置文件
+> journalctl -u iotapanel -n 50 | grep setup_token  # 或翻启动日志
+> ```
+
+> 🔒 **文件权限**：`install.sh` 以 `600` 创建 `etc/.env`（内含会话签名密钥 `JWT_SECRET`），
+> 并将 `etc`、`data`、`logs` 目录设为 `700`；systemd 单元带 `UMask=0077`。
+> 这些文件一旦被同机其他用户读到，账户与会话数据即等同于泄露。
+
 ### 3. 正式安装（从 GitHub Release 安装，路径自定义）
 
 > ⚠️ 面板**不自动选择架构**：请按服务器 CPU 架构选择安装包（`x86_64` → amd64，`aarch64/arm64` → arm64）。
@@ -55,24 +70,24 @@ PANEL_HOME=/tmp/mp-dev ./bin/panel
 
 **第 1 步：下载对应架构的安装包**
 下面以 Linux ARM64 为例。其他平台把文件名换成：
-- Linux x86_64 → `iotapanel-0.3.11-linux-amd64.tar.gz`
-- Windows → `iotapanel-0.3.11-windows-amd64.tar.gz`
-- macOS → `iotapanel-0.3.11-darwin-amd64.tar.gz`
+- Linux x86_64 → `iotapanel-0.3.12-linux-amd64.tar.gz`
+- Windows → `iotapanel-0.3.12-windows-amd64.tar.gz`
+- macOS → `iotapanel-0.3.12-darwin-amd64.tar.gz`
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.11/iotapanel-0.3.11-linux-arm64.tar.gz
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.12/iotapanel-0.3.12-linux-arm64.tar.gz
 ```
 
 **第 2 步：解压**
 
 ```bash
-tar xzf iotapanel-0.3.11-linux-arm64.tar.gz
+tar xzf iotapanel-0.3.12-linux-arm64.tar.gz
 ```
 
 **第 3 步：进入解压目录**
 
 ```bash
-cd iotapanel-0.3.11-linux-arm64
+cd iotapanel-0.3.12-linux-arm64
 ```
 
 **第 4 步：运行安装脚本**（默认装到 /data/panel 并注册 systemd 自动启动）
@@ -98,22 +113,22 @@ git clone https://github.com/plainfate/IotaPanel.git && cd IotaPanel
 **再执行一行安装**（Linux，两种架构任选其一）：
 
 ```bash
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.3.11/iotapanel-0.3.11-linux-arm64.tar.gz   # ARM64
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.3.11/iotapanel-0.3.11-linux-amd64.tar.gz   # x86_64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.3.12/iotapanel-0.3.12-linux-arm64.tar.gz   # ARM64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.3.12/iotapanel-0.3.12-linux-amd64.tar.gz   # x86_64
 ```
 
 Windows / macOS 包内**没有 install.sh**，需手动解压后直接运行：
 
 ```bash
 # Windows x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.11/iotapanel-0.3.11-windows-amd64.tar.gz
-tar xzf iotapanel-0.3.11-windows-amd64.tar.gz   # 或右键「全部解压」
-cd iotapanel-0.3.11-windows-amd64 && bin\panel.exe
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.12/iotapanel-0.3.12-windows-amd64.tar.gz
+tar xzf iotapanel-0.3.12-windows-amd64.tar.gz   # 或右键「全部解压」
+cd iotapanel-0.3.12-windows-amd64 && bin\panel.exe
 
 # macOS x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.11/iotapanel-0.3.11-darwin-amd64.tar.gz
-tar xzf iotapanel-0.3.11-darwin-amd64.tar.gz
-cd iotapanel-0.3.11-darwin-amd64 && bin/panel
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.12/iotapanel-0.3.12-darwin-amd64.tar.gz
+tar xzf iotapanel-0.3.12-darwin-amd64.tar.gz
+cd iotapanel-0.3.12-darwin-amd64 && bin/panel
 ```
 
 #### 方式三：本地构建后安装（仅开发者/内测）
@@ -124,23 +139,40 @@ cd iotapanel-0.3.11-darwin-amd64 && bin/panel
 
 **升级** = 下载新版本安装包，重复方式一（或方式二指定新包地址）：只替换 `bin/panel`，`.env` / `panel.json` / 插件目录均不受影响。
 
+#### 三平台（Linux / macOS / Windows）插件支持
+
+核心功能（认证、网关、插件进程管理）三平台一致；插件因依赖的系统能力不同而略有差异：
+
+| 插件 | Linux | macOS | Windows | 说明 |
+|---|---|---|---|---|
+| `hello` | ✅ | ✅ | ✅ | 示例插件，纯标准库 |
+| `file-manager` | ✅ | ✅ | ✅ | 属主列在 Windows 显示 `-`；磁盘列表按平台各自枚举 |
+| `resource-monitor` | ✅ | ⚠️ | ⚠️ | 依赖 `/proc`；macOS 部分指标缺失、Windows 磁盘容量不可采（接口返回 `degraded` 说明，其余指标正常） |
+| `https-front` | ✅ | ✅ | ✅ | TLS 反代与证书管理，纯标准库 |
+| `mcp-agent` | ✅ | ✅ | ✅ | Windows 下命令走 `cmd /c`，超时杀整棵进程树 |
+| `terminal` | ✅ | ✅ | ❌ | 依赖伪终端（PTY）；Windows 无 PTY，页面会提示「请改用 SSH」 |
+
+> ⚠️ 不是故障：插件会返回明确的降级说明，页面照常打开，不会白屏或静默失败。
+> Windows 发布包因此只内嵌除 `terminal` 之外的五个插件。
+
+> ✅ **实机验证**：v0.3.12 已在 Debian 12 / arm64 环境跑通完整流程——首次初始化令牌 → 建号 → 令牌作废 → 登录 → 六个插件冷启动并逐页可达（单插件冷启动 130–160ms），核心与插件进程、端口映射清理均正常。
 
 ### 4. 打包与发布（多平台）
 
 ```bash
 ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 darwin-amd64
 ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
-./package.sh --version 0.3.11              # 自定义版本号
+./package.sh --version 0.3.12              # 自定义版本号
 ```
 
 产物（`dist/`，附 `.sha256`）：
 
 | 包 | 平台 | 内容 |
 |---|---|---|
-| `iotapanel-<版本>-linux-amd64.tar.gz` | x86_64 Linux | 全部插件（含终端）+ install.sh |
-| `iotapanel-<版本>-linux-arm64.tar.gz` | ARM64 Linux | 全部插件（含终端）+ install.sh |
-| `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 核心 + Hello（纯标准库） |
-| `iotapanel-<版本>-darwin-amd64.tar.gz` | x64 macOS | 核心 + 基础插件 |
+| `iotapanel-<版本>-linux-amd64.tar.gz` | x86_64 Linux | 六个插件（含终端）+ install.sh |
+| `iotapanel-<版本>-linux-arm64.tar.gz` | ARM64 Linux | 六个插件（含终端）+ install.sh |
+| `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 五个插件（不含终端：无 PTY） |
+| `iotapanel-<版本>-darwin-amd64.tar.gz` | x64 macOS | 六个插件（含终端） |
 
 > 安装方法见上文「3. 正式安装」；Windows / macOS 包不含 install.sh，解压后直接运行 `bin/panel(.exe)`，首次访问走 Web 初始化向导。
 
@@ -411,7 +443,7 @@ plugins/                   # 官方插件源码
 3. 保存后，新建对话并选择该 MCP 服务器（或按 Cherry Studio 版本在对话中启用）。
 4. 提问示例：「查看服务器状态」「列出已安装插件」「重启 hello 插件」。
 
-> 说明：MCP 写操作使用**API 会话**（v0.3.11+），不会把管理员网页登录会话踢下线；`admin_password` 仅在服务端配置文件中保存，配置接口回显掩码。
+> 说明：MCP 写操作使用**API 会话**（v0.3.12+），不会把管理员网页登录会话踢下线；`admin_password` 仅在服务端配置文件中保存，配置接口回显掩码。
 > ⚠️ 安全：mcp-agent 声明了 `auth: none`（`/mcp` 端点绕过面板登录、仅靠 Bearer 令牌保护）。第三方插件若也声明 `auth: none`，等于把该端点直接开放到公网——**仅当插件自带强鉴权时才应使用**。
 
 ### 验证（升级后先 curl 自检）
