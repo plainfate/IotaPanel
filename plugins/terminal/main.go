@@ -14,10 +14,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// 网页终端插件（仅 Linux）。
+// 网页终端插件（Linux / macOS）。
 //
 // 轻量设计：xterm.js 前端 + WebSocket + PTY（伪终端），
 // 一个连接一个 goroutine，无轮询。由面板核心按需冷启动。
+//
+// 平台：github.com/creack/pty 只能在 Unix 上工作，因此 PTY 相关代码放在
+// term_unix.go（//go:build !windows）；Windows 下由 term_windows.go 提供
+// 编译得过、运行时明确返回 501 的降级实现，保证 GOOS=windows 也能构建。
 //
 // 安全：默认只监听 127.0.0.1，必须通过面板网关（登录后）访问。
 package main
@@ -29,33 +33,52 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
 )
 
 //go:embed web
 var webFS embed.FS
 
+// pluginName 本插件名，必须与 manifest.yaml 的 name 字段一致。
+//
+// 面板网关转发请求时会【覆盖写入】X-Panel-Plugin 头（值为插件名），
+// 客户端自己带的值会被网关改写，因此该头可以用来判定
+// 「请求是否确实经过面板网关」，是 Origin 校验的可信依据。
+const pluginName = "terminal"
+
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
 	// 终端页面经面板网关 iframe 嵌入，Origin 必须与面板同源；
-	// 无 Origin（非浏览器客户端）放行。防止插件暴露 0.0.0.0 时被任意网站裸连（CSWSH）。
+	// 无 Origin 时也必须由网关转发。防止插件暴露 0.0.0.0 时被任意网站裸连（CSWSH）。
 	CheckOrigin: checkOrigin,
 }
 
-// checkOrigin 校验 WebSocket 握手来源：Origin 的 host:port 必须等于
-// 面板（X-Forwarded-Host，网关注入）或本机 Host。
+// checkOrigin 校验 WebSocket 握手来源，防止跨站 WebSocket 劫持（CSWSH）。
+//
+// 旧实现有两个缺陷：Origin 为空时无条件放行（非浏览器客户端可绕过同源检查），
+// 且 X-Forwarded-Host 直接采信客户端自带的头（可伪造）。
+//
+// 现在的判定顺序：
+//  1. X-Panel-Plugin 必须存在且等于本插件名，否则说明请求没经过面板网关
+//     （直连插件端口），一律拒绝 —— Origin 为空的场景同样要过这一关；
+//  2. 网关背书后，用网关注入的 X-Forwarded-Host 比对 Origin 的 host:port，
+//     网关未提供时退回 r.Host；
+//  3. Origin 为空且已通过第 1 步时放行（非浏览器客户端，来源已由网关确认）。
 func checkOrigin(r *http.Request) bool {
+	if !fromGateway(r) {
+		log.Printf("[terminal] 拒绝非网关来源的 WebSocket 握手: remote=%s origin=%q",
+			r.RemoteAddr, r.Header.Get("Origin"))
+		return false
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return true // 非浏览器客户端
+		return true
 	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" {
@@ -68,6 +91,11 @@ func checkOrigin(r *http.Request) bool {
 	return strings.EqualFold(u.Host, host)
 }
 
+// fromGateway 判断请求是否由面板网关转发而来
+func fromGateway(r *http.Request) bool {
+	return r.Header.Get("X-Panel-Plugin") == pluginName
+}
+
 func main() {
 	port := os.Getenv("PLUGIN_PORT")
 	bind := envOr("PLUGIN_BIND", "127.0.0.1")
@@ -76,6 +104,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleStatic)
+	mux.HandleFunc("GET /api/info", handleInfo) // 平台能力探测（降级提示用）
 	mux.HandleFunc("GET /ws", handleWS)
 
 	addr := bind + ":" + port
@@ -86,10 +115,21 @@ func main() {
 		<-sig
 		server.Close()
 	}()
-	log.Printf("[terminal] listening on %s", addr)
+	log.Printf("[terminal] listening on %s（平台支持: %v）", addr, platformTermSupported)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// handleInfo 返回平台能力：前端据此在 Windows 等平台直接展示「暂不支持」，
+// 而不是等 WebSocket 握手失败后给用户一个含糊的错误。
+func handleInfo(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(map[string]any{
+		"supported": platformTermSupported,
+		"reason":    platformTermReason,
+	})
 }
 
 // handleStatic 服务内嵌静态资源：/ 返回页面，其余按路径返回 lib/ 等资源。
@@ -127,64 +167,43 @@ func mimeType(name string) string {
 	}
 }
 
-// handleWS 建立 WebSocket，桥接浏览器与 PTY。
-func handleWS(w http.ResponseWriter, r *http.Request) {
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer conn.Close()
+// allowedShellEnv 允许透传给交互式 shell 的环境变量白名单。
+//
+// 插件进程由面板核心拉起，环境里带着面板自身的配置（JWT_SECRET、数据库口令等）。
+// 若像旧实现那样 append(os.Environ(), ...) 整体继承，等于把面板密钥交给终端里的
+// 任意命令（一句话 `env` 就能看到），因此改为白名单：只给 shell 运行必需的最小集合。
+var allowedShellEnv = []string{
+	"PATH", "HOME", "TERM", "LANG", "LC_ALL", "LC_CTYPE",
+	"SHELL", "USER", "LOGNAME", "PWD", "TZ", "TMPDIR",
+}
 
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/bash"
-	}
-	cmd := exec.Command(shell)
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
-	f, err := pty.Start(cmd)
-	if err != nil {
-		_ = conn.WriteMessage(websocket.TextMessage, []byte("启动 shell 失败: "+err.Error()))
-		return
-	}
-	defer func() {
-		_ = f.Close()
-		_ = cmd.Wait()
-	}()
+// defaultShellEnv 白名单变量缺失时的兜底值，保证 shell 可用
+var defaultShellEnv = map[string]string{
+	"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	"TERM": "xterm-256color",
+	"LANG": "C.UTF-8",
+}
 
-	// PTY -> WebSocket（输出）
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, err := f.Read(buf)
-			if n > 0 {
-				if werr := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
+// buildShellEnv 按白名单构造子进程环境变量（绝不透传 JWT_SECRET 等敏感项）
+func buildShellEnv() []string {
+	env := make([]string, 0, len(allowedShellEnv))
+	seen := make(map[string]bool, len(allowedShellEnv))
+	for _, key := range allowedShellEnv {
+		v, ok := os.LookupEnv(key)
+		if !ok || v == "" {
+			v = defaultShellEnv[key] // 兜底：没有则给默认值
 		}
-	}()
-
-	// WebSocket -> PTY（输入 + 尺寸调整）
-	// 协议：普通文本/二进制直接写入；JSON {"type":"resize","cols":..,"rows":..} 调整尺寸
-	for {
-		_, data, err := conn.ReadMessage()
-		if err != nil {
-			return
-		}
-		var msg struct {
-			Type string `json:"type"`
-			Cols uint16 `json:"cols"`
-			Rows uint16 `json:"rows"`
-		}
-		if json.Unmarshal(data, &msg) == nil && msg.Type == "resize" && msg.Cols > 0 && msg.Rows > 0 {
-			_ = pty.Setsize(f, &pty.Winsize{Rows: msg.Rows, Cols: msg.Cols})
+		if v == "" {
 			continue
 		}
-		_, _ = f.Write(data)
+		env = append(env, key+"="+v)
+		seen[key] = true
 	}
+	// TERM 必须存在，否则 xterm.js 与部分程序会退化成 dumb 终端
+	if !seen["TERM"] {
+		env = append(env, "TERM=xterm-256color")
+	}
+	return env
 }
 
 func envOr(key, def string) string {

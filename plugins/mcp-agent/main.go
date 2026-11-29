@@ -17,29 +17,36 @@
 // mcp-agent：MCP 服务器插件（读 + 写）。
 // AI 客户端经 HTTP POST /mcp（JSON-RPC 2.0，Authorization: Bearer <token>）连接。
 // 工具：
-//   只读：get_status / list_plugins / get_logs / get_metrics
-//   写操作（需面板管理员凭据，见 config.yaml）：plugin_action（start/stop/restart/keepalive）
-//   高危（默认关闭）：run_command（config.yaml 设 allow_shell: true 才可用）
+//
+//	只读：get_status / list_plugins / get_logs / get_metrics
+//	写操作（需面板管理员凭据，见 config.yaml）：plugin_action（start/stop/restart/keepalive）
+//	高危（默认关闭）：run_command（config.yaml 设 allow_shell: true 才可用）
 package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -57,12 +64,12 @@ type Manifest struct {
 
 // Config 插件配置（$PANEL_HOME/etc/mcp-agent/config.yaml）。
 type Config struct {
-	PanelAddr     string `yaml:"panel_addr" json:"panel_addr"`     // 面板地址（写操作调用其 API）
-	AdminUser     string `yaml:"admin_user" json:"admin_user"`     // 面板管理员用户名
+	PanelAddr     string `yaml:"panel_addr" json:"panel_addr"`         // 面板地址（写操作调用其 API）
+	AdminUser     string `yaml:"admin_user" json:"admin_user"`         // 面板管理员用户名
 	AdminPassword string `yaml:"admin_password" json:"admin_password"` // 面板管理员密码（写操作需要）
-	AllowShell    bool   `yaml:"allow_shell" json:"allow_shell"`    // 是否开放 run_command（高危，默认关）
-	EnableRead    bool   `yaml:"enable_read" json:"enable_read"`    // 只读工具开关（默认开）
-	EnableWrite   bool   `yaml:"enable_write" json:"enable_write"`   // 写操作 plugin_action 开关（默认开）
+	AllowShell    bool   `yaml:"allow_shell" json:"allow_shell"`       // 是否开放 run_command（高危，默认关）
+	EnableRead    bool   `yaml:"enable_read" json:"enable_read"`       // 只读工具开关（默认开）
+	EnableWrite   bool   `yaml:"enable_write" json:"enable_write"`     // 写操作 plugin_action 开关（默认开）
 }
 
 const defaultConfig = `# mcp-agent 配置（写操作需要面板管理员凭据）
@@ -92,10 +99,30 @@ func main() {
 		port = "19006"
 	}
 	bind := envOr("PLUGIN_BIND", "127.0.0.1")
+	mux := newMux(token, home, dir, cfg, pc)
+	srv := &http.Server{Addr: bind + ":" + port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		log.Printf("[mcp-agent] 就绪: %s（侧边栏「MCP Agent」查看连接信息；写操作可用: %v）", srv.Addr, cfg.AdminPassword != "")
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("[mcp-agent] 服务异常: %v", err)
+		}
+	}()
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	<-sig
+	_ = srv.Close()
+}
+
+// newMux 组装全部路由，单独抽出来是为了让「哪些端点受回环限制」能被测试直接验证，
+// 而不是只能靠读 main() 的注册顺序去猜。
+// 分界线：配置页与 /api/config（读、写配置）都回显令牌/凭据，必须过 requireLoopback；
+// /mcp 只认 Bearer 令牌，且要被网关之外的 MCP 客户端访问，所以不加回环限制。
+func newMux(token, home, dir string, cfg Config, pc *panelClient) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", pageHandler(token))
+	mux.HandleFunc("GET /", requireLoopback(pageHandler(token)))
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) { mcpHandler(w, r, token, home, cfg, pc) })
-	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
+
+	mux.HandleFunc("GET /api/config", requireLoopback(func(w http.ResponseWriter, r *http.Request) {
 		if !checkBearer(r, token) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效令牌"})
 			return
@@ -110,8 +137,9 @@ func main() {
 			"admin_password": "", "password_set": c.AdminPassword != "",
 			"enable_read": c.EnableRead, "enable_write": c.EnableWrite, "allow_shell": c.AllowShell,
 		})
-	})
-	mux.HandleFunc("POST /api/config", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	// 保存配置同样是敏感操作（能改面板凭据、能打开 allow_shell），必须和读取同级
+	mux.HandleFunc("POST /api/config", requireLoopback(func(w http.ResponseWriter, r *http.Request) {
 		if !checkBearer(r, token) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "无效令牌"})
 			return
@@ -140,18 +168,8 @@ func main() {
 		}
 		log.Printf("[mcp-agent] 配置已保存，重启插件生效")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-	})
-	srv := &http.Server{Addr: bind + ":" + port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		log.Printf("[mcp-agent] 就绪: %s（侧边栏「MCP Agent」查看连接信息；写操作可用: %v）", srv.Addr, cfg.AdminPassword != "")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("[mcp-agent] 服务异常: %v", err)
-		}
-	}()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
-	_ = srv.Close()
+	}))
+	return mux
 }
 
 func loadToken(dir string) string {
@@ -162,8 +180,14 @@ func loadToken(dir string) string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	tok := hex.EncodeToString(b)
-	_ = os.WriteFile(p, []byte(tok+"\n"), 0o600)
-	log.Printf("[mcp-agent] 已生成访问令牌: %s（Authorization: Bearer %s）", p, tok)
+	// 写盘失败必须留痕：否则每次重启都会重新生成令牌，而用户不知道令牌在哪。
+	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+		log.Printf("[mcp-agent] 生成访问令牌失败（%s 不可写）: %v", p, err)
+		return tok
+	}
+	// 只记录路径，不打印令牌值：插件日志可经面板 API 查看（0644），
+	// 在这里明文输出等于把 Bearer 令牌二次泄露给任何能看日志的人。
+	log.Printf("[mcp-agent] 已生成访问令牌并保存到 %s（令牌值只在「MCP Agent」配置页显示）", p)
 	return tok
 }
 
@@ -191,6 +215,45 @@ func loadConfig(dir string) Config {
 	return cfg
 }
 
+// isLoopbackAddr 判断 HTTP 对端是否为回环地址。
+// 配置页与 /api/config 会把令牌/凭据明文回显给请求方，光靠「默认绑定 127.0.0.1」不够：
+// 一旦有人把 PLUGIN_BIND 改成 0.0.0.0，同网段任意进程都能读到令牌并直接拿到写操作权限。
+// 面板网关是从 127.0.0.1 反向代理过来的，所以正常使用不受影响。
+//
+// 这里必须 fail closed：解析不出 IP（空串、unix socket、主机名）一律按非本机处理。
+// 也不要把这段简化成 strings.HasPrefix(remoteAddr, "127.0.0.1")：
+// 网关转发时对端可能写成 [::ffff:127.0.0.1]:port 或 [::1]:port（IPv4-mapped IPv6 / IPv6 回环），
+// 前缀判断会把这两种合法的本机请求误杀；而 "127.0.0.1.example.com" 这类写法反而会被放过。
+func isLoopbackAddr(remoteAddr string) bool {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	// IPv6 链路本地地址带 zone（fe80::1%eth0），ParseIP 不认 zone，先剥掉再判
+	if i := strings.LastIndex(host, "%"); i >= 0 {
+		host = host[:i]
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// requireLoopback 把「只允许本机对端」包成中间件，供配置页与 /api/config 共用。
+// 单独一层是为了让新加的端点不会再漏掉校验：只要注册时套上它，读写都会被挡住；
+// 同时把 403 的文案/日志集中在一处，避免两个 handler 各写一套。
+func requireLoopback(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackAddr(r.RemoteAddr) {
+			// 拒绝原因进日志：这类请求通常意味着 PLUGIN_BIND 被改成了对外地址
+			log.Printf("[mcp-agent] 拒绝非本机访问 %s %s（对端 %s）", r.Method, r.URL.Path, r.RemoteAddr)
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "仅允许本机访问（面板通过本机回环代理访问）", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
 func pageHandler(token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, err := webFS.ReadFile("web/index.html")
@@ -198,19 +261,54 @@ func pageHandler(token string) http.HandlerFunc {
 			http.Error(w, "页面缺失", http.StatusInternalServerError)
 			return
 		}
+		// 页面里只有 __TOKEN__ 一个占位符，且只出现在文本节点中（由 JS 读 textContent），
+		// 因此任何一个字符都无法跳出 HTML 上下文。即便如此仍做 HTML 转义：
+		// 令牌当前是 hex，但 token 文件允许手工填写，不能假设它永远安全。
+		// 注意：不要把这个值拼进 <script> 的字符串字面量里——HTML 转义对脚本上下文无效。
+		out := strings.ReplaceAll(string(data), "__TOKEN__", html.EscapeString(token))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte(strings.ReplaceAll(string(data), "__TOKEN__", token)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// 页面内含访问令牌，禁止任何中间层缓存
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write([]byte(out))
 	}
 }
 
 // ---- 面板 API 客户端（写操作）----
 
 type panelClient struct {
-	addr, user, pass, cookie string
-	client                   *http.Client
+	addr, user, pass string
+	client           *http.Client
+
+	// cookie 是面板会话，会被并发的 MCP 请求同时读写：不加锁在 -race 下直接报竞态，
+	// 更实际的问题是并发重登互相覆盖，刚拿到的会话立刻被另一路作废。
+	// addr/user/pass 只在启动时赋值，之后只读，所以不纳入锁。
+	mu     sync.Mutex
+	cookie string
 }
 
-func (p *panelClient) login() error {
+// session 返回可用的面板会话 cookie。
+// stale 是调用方手上的旧 cookie（通常来自 401）：若此时 cookie 已被别人换掉，直接复用，
+// 避免 20 个并发请求打出 20 次登录。整段持锁意味着同一时刻只有一个 goroutine 真正登录，
+// 其余在这里等待并复用它的结果。
+func (p *panelClient) session(stale string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cookie != "" && p.cookie != stale {
+		return p.cookie, nil
+	}
+	if p.pass == "" {
+		// 没配凭据时保持旧行为：不带 cookie 匿名调用，由面板自己回 401
+		return p.cookie, nil
+	}
+	if err := p.loginLocked(); err != nil {
+		return "", err
+	}
+	return p.cookie, nil
+}
+
+// loginLocked 真正发起登录；调用方必须已持有 p.mu。
+func (p *panelClient) loginLocked() error {
 	body, _ := json.Marshal(map[string]any{"username": p.user, "password": p.pass, "api": true})
 	resp, err := p.client.Post("http://"+p.addr+"/api/login", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -235,7 +333,7 @@ func (p *panelClient) login() error {
 
 // api 调用面板 API；401 时自动重新登录重试一次。
 func (p *panelClient) api(method, path, body string) (int, []byte, error) {
-	do := func() (int, []byte, error) {
+	do := func(cookie string) (int, []byte, error) {
 		var rd io.Reader
 		if body != "" {
 			rd = strings.NewReader(body)
@@ -244,8 +342,8 @@ func (p *panelClient) api(method, path, body string) (int, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if p.cookie != "" {
-			req.Header.Set("Cookie", "mp_session="+p.cookie)
+		if cookie != "" {
+			req.Header.Set("Cookie", "mp_session="+cookie)
 		}
 		resp, err := p.client.Do(req)
 		if err != nil {
@@ -255,10 +353,12 @@ func (p *panelClient) api(method, path, body string) (int, []byte, error) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, b, nil
 	}
-	code, b, err := do()
+	cookie, _ := p.session("")
+	code, b, err := do(cookie)
 	if err == nil && code == http.StatusUnauthorized && p.pass != "" {
-		if lerr := p.login(); lerr == nil {
-			return do()
+		// 把用过的 cookie 作为 stale 传进去：别的 goroutine 已经换过就直接复用，不再登录
+		if fresh, lerr := p.session(cookie); lerr == nil {
+			return do(fresh)
 		}
 	}
 	return code, b, err
@@ -316,7 +416,9 @@ func mcpHandler(w http.ResponseWriter, r *http.Request, token, home string, cfg 
 		args, _ := req.Params["arguments"].(map[string]any)
 		text, err := callTool(name, args, home, cfg, pc)
 		if err != nil {
-			resp["error"] = map[string]any{"code": -32602, "message": err.Error()}
+			// 完整错误（含绝对路径）只留在插件日志里；回给 MCP 客户端的错误串必须裁掉 PANEL_HOME
+			log.Printf("[mcp-agent] 工具 %s 调用失败: %v", name, err)
+			resp["error"] = map[string]any{"code": -32602, "message": trimHomePath(home, err.Error())}
 		} else {
 			resp["result"] = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": false}
 		}
@@ -339,33 +441,31 @@ func callTool(name string, args map[string]any, home string, cfg Config, pc *pan
 	}
 	switch name {
 	case "get_status":
-		var users, plugins, running int
-		if data, err := os.ReadFile(filepath.Join(home, "data", "panel.json")); err == nil {
-			var d struct {
-				Users   []any `json:"users"`
-				Plugins []any `json:"plugins"`
-			}
-			_ = json.Unmarshal(data, &d)
-			users, plugins = len(d.Users), len(d.Plugins)
+		// 面板数据文件属于内部实现细节，这里只做「尽力读取 + 明确告警」：
+		// 解析失败时绝不能静默返回 0，否则运维会把「文件损坏」误判成「没有用户/插件」。
+		var warns []string
+		users, plugins, err := countPanelData(filepath.Join(home, "data", "panel.json"))
+		if err != nil {
+			// 包装后的 os 错误里带着绝对路径，落进 warns 就会被回给 MCP 客户端
+			warns = append(warns, "panel.json: "+trimHomePath(home, err.Error()))
 		}
-		if data, err := os.ReadFile(filepath.Join(home, "etc", "port-map.json")); err == nil {
-			var m map[string]any
-			if json.Unmarshal(data, &m) == nil {
-				running = len(m)
-			}
+		running, err := countRunning(filepath.Join(home, "etc", "port-map.json"))
+		if err != nil {
+			warns = append(warns, "port-map.json: "+trimHomePath(home, err.Error()))
 		}
 		env := readEnv(filepath.Join(home, "etc", ".env"))
-		return fmt.Sprintf("panel_home=%s\nlisten_addr=%s\nadmin_created=%v\nplugins_installed=%d\nplugins_running=%d\ntrust_proxy=%s",
-			home, env["LISTEN_ADDR"], users > 0, plugins, running, env["PANEL_TRUST_PROXY"]), nil
+		out := fmt.Sprintf("panel_home=%s\nlisten_addr=%s\nadmin_created=%v\nplugins_installed=%d\nplugins_running=%d\ntrust_proxy=%s",
+			home, env["LISTEN_ADDR"], users > 0, plugins, running, env["PANEL_TRUST_PROXY"])
+		if len(warns) > 0 {
+			out += "\n\n[warn] 以下数据读取失败，上面的计数可能为 0 或偏小：\n- " + strings.Join(warns, "\n- ")
+		}
+		return out, nil
 	case "list_plugins":
 		entries, err := os.ReadDir(filepath.Join(home, "plugins"))
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("读取插件目录失败: %s", trimHomePath(home, err.Error()))
 		}
-		var pm map[string]any
-		if data, err := os.ReadFile(filepath.Join(home, "etc", "port-map.json")); err == nil {
-			_ = json.Unmarshal(data, &pm)
-		}
+		pm, pmErr := readPortMap(filepath.Join(home, "etc", "port-map.json"))
 		var out []string
 		for _, e := range entries {
 			if !e.IsDir() {
@@ -379,30 +479,28 @@ func callTool(name string, args map[string]any, home string, cfg Config, pc *pan
 			out = append(out, fmt.Sprintf("- %s (%s v%s) running=%v", e.Name(), mf.Title, mf.Version, running))
 		}
 		sort.Strings(out)
+		if pmErr != nil {
+			// running 全部是 false 时最容易被误读成「插件都没跑」，必须点明原因
+			out = append([]string{"# 警告: port-map.json 读取失败（" + trimHomePath(home, pmErr.Error()) + "），下面的 running 状态不可信"}, out...)
+		}
 		return strings.Join(out, "\n"), nil
 	case "get_logs":
 		lines := 80
 		if n, ok := args["lines"].(float64); ok && n > 0 {
 			lines = int(n)
 		}
-		data, err := os.ReadFile(filepath.Join(home, "logs", "panel.log"))
-		if err != nil {
-			return "", err
-		}
-		all := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-		if len(all) > lines {
-			all = all[len(all)-lines:]
-		}
-		return strings.Join(all, "\n"), nil
+		return readLogTail(filepath.Join(home, "logs", "panel.log"), lines)
 	case "get_metrics":
-		out, err := exec.Command("sh", "-c", "uptime; free -m | head -2; df -h / | tail -1; echo processes=$(ps -e --no-headers | wc -l)").CombinedOutput()
+		// 采集脚本按平台区分：Unix 的 uptime/free/df 在 Windows 上不存在，
+		// 用 cmd 跑只会拿到一堆 "不是内部或外部命令"。
+		text, err := runMetrics()
 		if err != nil {
-			return string(out), err
+			return text, err
 		}
-		return string(out), nil
+		return text, nil
 	case "plugin_action":
 		if cfg.AdminPassword == "" {
-			return "", fmt.Errorf("写操作未启用：请先在 %s 填写 admin_password", filepath.Join(home, "etc", "mcp-agent", "config.yaml"))
+			return "", fmt.Errorf("写操作未启用：请先在 %s 填写 admin_password", trimHomePath(home, filepath.Join(home, "etc", "mcp-agent", "config.yaml")))
 		}
 		plugin, _ := args["plugin"].(string)
 		action, _ := args["action"].(string)
@@ -435,14 +533,239 @@ func callTool(name string, args map[string]any, home string, cfg Config, pc *pan
 		if cmd == "" {
 			return "", fmt.Errorf("缺少 command")
 		}
-		out, err := exec.Command("sh", "-c", cmd).CombinedOutput()
-		text := string(out)
+		text, err := runShell(cmd)
 		if err != nil {
-			text += fmt.Sprintf("\n[exit %v]", err)
+			if text != "" && !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			text += fmt.Sprintf("[exit %v]", err)
 		}
 		return text, nil
 	}
 	return "", fmt.Errorf("未知工具: %s", name)
+}
+
+const (
+	// commandTimeout 单条外部命令的硬超时：卡死（等待 stdin、死锁）的命令不能把插件一起拖住。
+	commandTimeout = 30 * time.Second
+	// maxCommandOutput 单次捕获上限（1MB）：刷屏命令（yes、cat 大文件）不能吃满插件内存。
+	maxCommandOutput = 1 << 20
+	// maxLogTailBytes 读日志尾部时的单次上限（512KB）。
+	// 线上 panel.log 涨到 GB 级很常见，整文件 ReadFile 会让插件内存瞬间翻几倍并被打爆；
+	// 而 get_logs 只需要末尾几十行，所以从文件尾定长读取即可。
+	maxLogTailBytes = 512 << 10
+)
+
+// readLogTail 返回日志文件最后 want 行，最多只读文件尾部 maxLogTailBytes 字节。
+// 不能整文件读：panel.log 会长期追加到 GB 级，os.ReadFile 一次性分配整个文件大小的内存，
+// 插件（本来就跑在面板里）会被直接 OOM 掉，而且我们只取末尾几十行，读全量纯属浪费。
+// 文件不存在属于正常状态（刚装好还没写过日志），返回说明文字而不是内部错误。
+func readLogTail(path string, want int) (string, error) {
+	if want <= 0 {
+		want = 80
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "日志文件尚不存在：" + filepath.Base(path) + "（面板还没有写入过日志）", nil
+		}
+		return "", err
+	}
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	size := st.Size()
+	if size == 0 {
+		return "日志文件为空：" + filepath.Base(path) + "（面板还没有写入过日志）", nil
+	}
+	readLen := size
+	fromTail := false
+	if readLen > maxLogTailBytes {
+		readLen = maxLogTailBytes
+		// 相对文件尾做负偏移，避免知道整个文件有多大就得先读前面
+		if _, err := f.Seek(-readLen, io.SeekEnd); err != nil {
+			return "", err
+		}
+		fromTail = true
+	}
+	buf := make([]byte, readLen)
+	// io.ReadFull：Stat 与 Read 之间日志可能被截断/轮转，短读按已有内容处理即可
+	if _, err := io.ReadFull(f, buf); err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	all := strings.Split(strings.TrimRight(string(buf), "\n"), "\n")
+	// 从文件中间起读时，第一行是被截断的残行，丢掉它，免得回一份半截日志
+	if fromTail && len(all) > 0 {
+		all = all[1:]
+	}
+	if len(all) > want {
+		all = all[len(all)-want:]
+	}
+	return strings.Join(all, "\n"), nil
+}
+
+// trimHomePath 把错误串里的 PANEL_HOME 绝对路径裁成相对形态（如 etc/panel.json）。
+// 绝对路径只该留在插件日志里：MCP 客户端是外部程序/AI，把面板安装位置送出去
+// 等于额外泄漏一份内部布局（也方便它按图索骥去探测别的文件）。
+func trimHomePath(home, s string) string {
+	if home == "" || s == "" {
+		return s
+	}
+	cleaned := filepath.Clean(home)
+	if cleaned == "" || cleaned == "." || cleaned == string(filepath.Separator) {
+		return s
+	}
+	// home 可能以原生分隔符或正斜杠的形式出现在消息里。
+	// 只处理「后面还跟着路径」或「被空白/引号收尾」的出现：
+	// 无条件替换会把同级目录（/data/panel2）也切掉，反而让消息不可读。
+	for _, prefix := range []string{cleaned, filepath.ToSlash(cleaned)} {
+		for _, sep := range []string{string(filepath.Separator), "/"} {
+			s = strings.ReplaceAll(s, prefix+sep, "")
+		}
+		for _, tail := range []string{" ", "\"", "'", "\n", "\t", ":", ","} {
+			s = strings.ReplaceAll(s, prefix+tail, tail)
+		}
+		s = strings.TrimSuffix(s, prefix)
+	}
+	return s
+}
+
+// cappedBuffer 限制捕获的输出量，超出部分丢弃并标记截断。
+// 始终返回「全部写入成功」：返回短写会让子进程收到 EPIPE 提前结束，
+// 那样得到的只是残缺结果，而不是明确的「已截断」提示。
+type cappedBuffer struct {
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if remain := b.max - b.buf.Len(); remain > 0 {
+		if len(p) > remain {
+			b.buf.Write(p[:remain])
+			b.truncated = true
+		} else {
+			b.buf.Write(p)
+		}
+	} else if len(p) > 0 {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+// runOutput 执行命令并返回合并后的 stdout/stderr（受上限约束），ctx 到期即杀掉进程。
+func runOutput(ctx context.Context, cmd *exec.Cmd) (string, error) {
+	out := &cappedBuffer{max: maxCommandOutput}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	// 让 ctx 到期/取消时按平台杀掉整棵进程树（Unix 进程组 / Windows taskkill /T），
+	// 而不是只打死 sh、cmd 本身，把孙进程留成孤儿。必须在 Run 之前挂上。
+	prepareCommand(cmd)
+	// 子进程可能再派生孙进程（如 cmd /c 拉起的程序）并继承 stdout 管道，
+	// 只杀直接子进程时 Run 会一直等管道关闭。WaitDelay 在 ctx 结束后强制放弃等待，
+	// 保证超时是「确定在超时附近返回」，而不是等到底层命令自己跑完。
+	cmd.WaitDelay = 2 * time.Second
+	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		// 明确区分「超时被杀」和「命令自己返回非零」，否则 AI 客户端会误判失败原因
+		err = fmt.Errorf("命令超时（超过 %s）: %w", commandTimeout, err)
+	}
+	text := out.buf.String()
+	if out.truncated {
+		text += fmt.Sprintf("\n[输出超过 %d 字节，已截断]", maxCommandOutput)
+	}
+	return text, err
+}
+
+// shellCommand 按平台选择 shell：Windows 没有 sh，用 cmd /c 执行等价脚本。
+func shellCommand(ctx context.Context, script string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return exec.CommandContext(ctx, "cmd", "/c", script)
+	}
+	return exec.CommandContext(ctx, "sh", "-c", script)
+}
+
+// runShell 在平台默认 shell 中执行脚本，带超时与输出上限。
+func runShell(script string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	return runOutput(ctx, shellCommand(ctx, script))
+}
+
+// runMetrics 采集系统资源；按平台选择命令，避免在 Windows/macOS 上跑 Linux 专属工具。
+func runMetrics() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	return runOutput(ctx, metricsCommand(ctx))
+}
+
+func metricsCommand(ctx context.Context) *exec.Cmd {
+	switch runtime.GOOS {
+	case "windows":
+		// PowerShell 是 Windows 自带组件，不依赖 WMI 工具是否安装
+		script := `$os = Get-CimInstance Win32_OperatingSystem; ` +
+			`"uptime(分钟): " + [int](((Get-Date) - $os.LastBootUpTime).TotalMinutes); ` +
+			`"内存总量(MB): " + [int]($os.TotalVisibleMemorySize / 1024) + "  可用(MB): " + [int]($os.FreePhysicalMemory / 1024); ` +
+			`(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -ne $null } | ForEach-Object { $_.Name + ": 已用 " + [int]($_.Used / 1GB) + "GB / 可用 " + [int]($_.Free / 1GB) + "GB" }) -join "; "; ` +
+			`"processes=" + (Get-Process).Count`
+		return exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	case "darwin":
+		// macOS 没有 free，用 vm_stat 代替
+		return exec.CommandContext(ctx, "sh", "-c",
+			"uptime; vm_stat | head -5; df -h / | tail -1; echo processes=$(ps -e | wc -l)")
+	default:
+		return exec.CommandContext(ctx, "sh", "-c",
+			"uptime; free -m | head -2; df -h / | tail -1; echo processes=$(ps -e --no-headers | wc -l)")
+	}
+}
+
+// countPanelData 统计面板主数据里的用户/插件数量。
+// panel.json 属于面板内部结构，字段随时可能变化，所以把「读失败/解析失败」原样返回，
+// 让调用方能在输出里说明「读不到」，而不是让 0 冒充真实结果。
+func countPanelData(path string) (users, plugins int, err error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, 0, fmt.Errorf("读取 %s 失败: %w", filepath.Base(path), err)
+	}
+	var d struct {
+		Users   []any `json:"users"`
+		Plugins []any `json:"plugins"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil {
+		return 0, 0, fmt.Errorf("解析 %s 失败（内部结构可能已变更）: %w", filepath.Base(path), err)
+	}
+	return len(d.Users), len(d.Plugins), nil
+}
+
+// countRunning 统计 port-map.json 条目数（运行中的插件端口）。
+func countRunning(path string) (int, error) {
+	m, err := readPortMap(path)
+	if err != nil {
+		return 0, err
+	}
+	return len(m), nil
+}
+
+// readPortMap 读取端口映射；文件不存在视为「还没有插件在跑」而不是错误。
+func readPortMap(path string) (map[string]any, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]any{}, nil
+		}
+		return nil, fmt.Errorf("读取 %s 失败: %w", filepath.Base(path), err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("解析 %s 失败（内部结构可能已变更）: %w", filepath.Base(path), err)
+	}
+	if m == nil {
+		m = map[string]any{}
+	}
+	return m, nil
 }
 
 func readEnv(p string) map[string]string {
@@ -473,5 +796,3 @@ func envOr(k, def string) string {
 	}
 	return def
 }
-
-var _ = time.Second

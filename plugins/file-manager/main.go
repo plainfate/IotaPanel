@@ -17,11 +17,11 @@
 // 文件管理插件。
 //
 // 插件是独立于面板核心的同级进程：由核心冷启动（注入 PLUGIN_PORT 等环境变量），
-// 崩溃或被杀都不影响核心。本示例用 Go 标准库实现，其他语言亦可。
+// 崩溃或被杀都不影响核心。
 //
-// 功能：目录浏览（含权限/属主）、文本文件在线查看与编辑、上传、下载、
-//
-//	新建目录、重命名、删除；根目录可用 FM_ROOT 限制（默认 /）。
+// 功能：目录浏览（含权限/属主）、文本文件在线查看与编辑、上传（流式，支持大文件）、
+// 下载（支持 Range 断点续传）、新建目录/文件、重命名、删除、批量删除、复制、移动。
+// 根目录可用 FM_ROOT 限制；默认取文件系统根（Unix 为 /，Windows 为当前盘符根）。
 //
 // 注意：前端页面里的 AJAX 一律使用【相对路径】api/...，
 //
@@ -33,13 +33,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -49,14 +50,25 @@ import (
 //go:embed web
 var webFS embed.FS
 
-// root 为文件浏览根目录，可用环境变量 FM_ROOT 覆盖（默认 /）。
+// root 为文件浏览根目录的绝对路径，可用环境变量 FM_ROOT 覆盖。
 var root string
 
-// 在线编辑的大小上限（防止误开大文件）
-const maxEditSize = 2 << 20 // 2MB
+const (
+	// maxEditSize 在线编辑的单文件上限（2MB，防止误开超大文件把浏览器拖死）
+	maxEditSize = 2 << 20
+	// maxUploadBytes 单次上传请求体上限（16GB，够传镜像与备份）
+	maxUploadBytes = 16 << 30
+	// maxListEntries 单次目录列表返回的条目上限（防止 /usr/lib 这类超大目录卡死前端）
+	maxListEntries = 20000
+	// maxCopyBytes 复制单个文件的上限（避免误操作把几百 GB 数据拷两遍）
+	maxCopyBytes = 8 << 30
+)
+
+// errOutOfRange 表示请求路径越出 FM_ROOT（含符号链接指向根外）。
+var errOutOfRange = errors.New("路径越界")
 
 func main() {
-	root = envOr("FM_ROOT", "/")
+	root = cleanRoot(envOr("FM_ROOT", string(filepath.Separator)))
 	port := os.Getenv("PLUGIN_PORT")
 	bind := envOr("PLUGIN_BIND", "127.0.0.1")
 	if port == "" {
@@ -64,16 +76,20 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", handleIndex)                // 前端页面
-	mux.HandleFunc("GET /api/list", handleList)         // 目录列表
-	mux.HandleFunc("GET /api/read", handleRead)         // 读取文本文件（预览/编辑）
-	mux.HandleFunc("POST /api/write", handleWrite)      // 保存文本文件
-	mux.HandleFunc("GET /api/download", handleDownload) // 下载文件
-	mux.HandleFunc("POST /api/upload", handleUpload)    // 上传文件
-	mux.HandleFunc("POST /api/mkdir", handleMkdir)      // 新建目录
-	mux.HandleFunc("POST /api/rename", handleRename)    // 重命名
-	mux.HandleFunc("POST /api/delete", handleDelete)    // 删除文件/目录
-	mux.HandleFunc("GET /api/disks", handleDisks)       // 挂载磁盘列表（外接硬盘等）
+	mux.HandleFunc("GET /", handleIndex)                      // 前端页面
+	mux.HandleFunc("GET /api/info", handleInfo)               // 根目录与平台信息
+	mux.HandleFunc("GET /api/list", handleList)               // 目录列表
+	mux.HandleFunc("GET /api/read", handleRead)               // 读取文本文件（预览/编辑）
+	mux.HandleFunc("POST /api/write", handleWrite)            // 保存文本文件
+	mux.HandleFunc("GET /api/download", handleDownload)       // 下载文件
+	mux.HandleFunc("POST /api/upload", handleUpload)          // 上传文件（流式）
+	mux.HandleFunc("POST /api/mkdir", handleMkdir)            // 新建目录
+	mux.HandleFunc("POST /api/rename", handleRename)          // 重命名
+	mux.HandleFunc("POST /api/delete", handleDelete)          // 删除文件/目录
+	mux.HandleFunc("POST /api/delete-batch", handleDeleteAll) // 批量删除
+	mux.HandleFunc("POST /api/copy", handleCopy)              // 复制到目标目录
+	mux.HandleFunc("POST /api/move", handleMove)              // 移动到目标目录
+	mux.HandleFunc("GET /api/disks", handleDisks)             // 挂载磁盘列表（平台实现见 disks_*.go）
 
 	addr := bind + ":" + port
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -93,6 +109,17 @@ func main() {
 	}
 }
 
+// cleanRoot 把配置的根目录规整为绝对路径（Windows 下 "/" 会落到当前驱动器根）。
+func cleanRoot(p string) string {
+	if p == "" {
+		p = string(filepath.Separator)
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
 // ---------- 前端 ----------
 
 // handleIndex 返回内嵌的插件页面（纯 HTML/CSS/JS）
@@ -107,28 +134,76 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Write(data)
 }
 
 // ---------- 路径安全 ----------
 
-// resolve 把请求中的相对路径规整为根目录内的绝对路径，防止越权访问。
-// 传入的 p 为根目录内的相对路径（如 /tmp、/var/log）。
+// resolve 把请求中的相对路径规整为根目录内的绝对路径。
+//
+// 三重防护：
+//  1. filepath.Join 先做词法清理（吃掉 ../ 与多余分隔符）；
+//  2. filepath.Rel 校验结果仍在根目录之内；
+//  3. 解析符号链接后再校验一次——否则根目录内的一个软链就能读写根外任意文件，
+//     FM_ROOT 形同虚设。目标尚不存在时（新建文件）改校验其父目录。
 func resolve(p string) (string, error) {
 	if p == "" {
-		p = "/"
+		p = string(filepath.Separator)
 	}
-	abs, err := filepath.Abs(filepath.Join(root, p))
+	abs, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(p)))
 	if err != nil {
 		return "", err
 	}
-	rootAbs, _ := filepath.Abs(root)
-	// 用 filepath.Rel 判断是否越界（正确处理根目录为 "/" 的情况）
-	rel, err := filepath.Rel(rootAbs, abs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", errors.New("路径越界")
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	realRoot := rootAbs
+	if r, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		realRoot = r
+	}
+	// 目标存在则解析自身；不存在则解析父目录，再拼回文件名
+	real := abs
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		real = r
+	} else if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		real = filepath.Join(r, filepath.Base(abs))
+	}
+	if !within(realRoot, real) {
+		return "", errOutOfRange
 	}
 	return abs, nil
+}
+
+// within 判断 target 是否位于 root 之内（含相等）。
+func within(rootDir, target string) bool {
+	rel, err := filepath.Rel(rootDir, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return !filepath.IsAbs(rel)
+}
+
+// validName 校验单层文件名：不允许分隔符与 . / ..
+func validName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
+		return false
+	}
+	// Windows 保留字符
+	if runtime.GOOS == "windows" && strings.ContainsAny(name, `<>:"|?*`) {
+		return false
+	}
+	return true
 }
 
 // ---------- API ----------
@@ -136,10 +211,31 @@ func resolve(p string) (string, error) {
 type entry struct {
 	Name  string `json:"name"`
 	Dir   bool   `json:"dir"`
+	Link  bool   `json:"link"` // 符号链接（前端加以区分显示）
 	Size  int64  `json:"size"`
-	Mode  string `json:"mode"`  // 权限位，如 -rw-r--r--
-	Owner string `json:"owner"` // 属主:属组，如 0:0
+	Mode  string `json:"mode"`
+	Owner string `json:"owner"` // 属主:属组（Windows 显示 "-"，平台相关见 stat_*.go）
 	Mtime string `json:"mtime"`
+}
+
+// diskInfo 描述一个挂载点/卷（各平台实现见 disks_*.go）。
+type diskInfo struct {
+	Mountpoint string  `json:"mountpoint"`
+	Device     string  `json:"device"`
+	FSType     string  `json:"fstype"`
+	Total      uint64  `json:"total"`
+	Used       uint64  `json:"used"`
+	Free       uint64  `json:"free"`
+	Percent    float64 `json:"percent"`
+}
+
+// handleInfo 返回根目录与平台信息（前端标题栏展示）。
+func handleInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"root":     root,
+		"sep":      string(filepath.Separator),
+		"platform": runtime.GOOS,
+	})
 }
 
 // GET /api/list?path=... 返回目录下的条目列表
@@ -159,18 +255,15 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 	for _, it := range items {
 		info, err := it.Info()
 		if err != nil {
-			continue
-		}
-		owner := "-"
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			owner = fmt.Sprintf("%d:%d", st.Uid, st.Gid)
+			continue // 读取失败的条目（权限/已删除）跳过，不影响整页
 		}
 		entries = append(entries, entry{
 			Name:  it.Name(),
 			Dir:   it.IsDir(),
+			Link:  it.Type()&fs.ModeSymlink != 0,
 			Size:  info.Size(),
 			Mode:  info.Mode().String(),
-			Owner: owner,
+			Owner: fileOwner(info),
 			Mtime: info.ModTime().Format("2006-01-02 15:04"),
 		})
 	}
@@ -179,9 +272,16 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 		if entries[i].Dir != entries[j].Dir {
 			return entries[i].Dir
 		}
-		return entries[i].Name < entries[j].Name
+		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	writeJSON(w, map[string]any{"path": relPath, "root": root, "entries": entries})
+	truncated := false
+	if len(entries) > maxListEntries {
+		entries = entries[:maxListEntries]
+		truncated = true
+	}
+	writeJSON(w, map[string]any{
+		"path": relPath, "root": root, "entries": entries, "truncated": truncated,
+	})
 }
 
 // GET /api/read?path=... 读取文本文件内容（限制 2MB，二进制返回错误）
@@ -221,7 +321,7 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"content": string(data), "size": info.Size(), "encoding": "utf-8"})
 }
 
-// POST /api/write  {"path": "...", "content": "..."} 保存文本文件（保留原权限）
+// POST /api/write  {"path": "...", "content": "..."} 保存文本文件（保留原权限，原子写入）
 func handleWrite(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path    string `json:"path"`
@@ -240,15 +340,54 @@ func handleWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(p); err == nil && !info.IsDir() {
-		mode = info.Mode()
+	if info, err := os.Stat(p); err == nil && info.IsDir() {
+		writeErr(w, errors.New("目标是目录，无法写入"))
+		return
 	}
-	if err := os.WriteFile(p, []byte(req.Content), mode); err != nil {
+	// 只保留 rwx 位：避免把 SUID/SGID 位一路复制下去（提权面）
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(p); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := writeFileAtomic(p, []byte(req.Content), mode); err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "size": len(req.Content)})
+}
+
+// writeFileAtomic 先写同目录临时文件再改名替换，
+// 避免写到一半失败（磁盘满、断电、进程被杀）留下半截文件。
+func writeFileAtomic(p string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(p)
+	tmp, err := os.CreateTemp(dir, ".fm-write-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	// Windows 上 Chmod 只影响只读位，失败不影响后续改名，故不视为致命错误
+	_ = os.Chmod(tmpName, mode)
+	if err := os.Rename(tmpName, p); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // GET /api/download?path=... 下载文件
@@ -264,46 +403,118 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	info, _ := f.Stat()
+	info, err := f.Stat()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	if info.IsDir() {
 		writeErr(w, errors.New("不支持下载目录"))
 		return
 	}
-	// Content-Disposition 转义文件名，支持中文
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", html.EscapeString(filepath.Base(p))))
+	// RFC 5987：filename* 用 UTF-8 百分号编码，中文名在主流浏览器均正常
+	w.Header().Set("Content-Disposition",
+		fmt.Sprintf("attachment; filename*=UTF-8''%s", urlEncode(filepath.Base(p))))
+	// ServeContent 自动处理 Range（断点续传）与 If-Modified-Since
 	http.ServeContent(w, r, filepath.Base(p), info.ModTime(), f)
 }
 
-// POST /api/upload  multipart 上传（字段 file=文件内容，path=目标目录）
+// POST /api/upload  multipart 流式上传（字段 path=目标目录，file=文件内容，可多文件）
+//
+// 为什么用 MultipartReader 而不是 ParseMultipartForm：
+// 后者会把整个请求先缓冲（内存 + 临时文件），大文件上传时内存与磁盘双份占用，
+// 且默认 32MB 上限会让稍大的文件直接失败。流式处理边收边写，内存恒定。
 func handleUpload(w http.ResponseWriter, r *http.Request) {
-	dir, err := resolve(r.FormValue("path"))
+	// 目标目录：优先表单字段/查询参数，缺省为根
+	target := r.URL.Query().Get("path")
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+
+	mr, err := r.MultipartReader()
 	if err != nil {
-		writeErr(w, err)
+		writeErr(w, fmt.Errorf("上传数据格式错误: %w", err))
 		return
 	}
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		writeErr(w, errors.New("目标目录不存在"))
+	saved := []string{}
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			writeErr(w, fmt.Errorf("读取上传数据失败: %w", err))
+			return
+		}
+		name := part.FormName()
+		switch name {
+		case "path":
+			b, _ := io.ReadAll(io.LimitReader(part, 4096))
+			target = string(b)
+			part.Close()
+			continue
+		case "file":
+			// 继续往下处理
+		default:
+			part.Close()
+			continue
+		}
+		dir, err := resolve(target)
+		if err != nil {
+			part.Close()
+			writeErr(w, err)
+			return
+		}
+		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+			part.Close()
+			writeErr(w, errors.New("目标目录不存在"))
+			return
+		}
+		base := filepath.Base(part.FileName())
+		if !validName(base) || base == "." || base == string(filepath.Separator) {
+			part.Close()
+			writeErr(w, fmt.Errorf("文件名不合法: %s", part.FileName()))
+			return
+		}
+		dst := filepath.Join(dir, base)
+		// 临时文件 + 原子改名：上传中断不会留下半截文件覆盖原文件
+		tmp, err := os.CreateTemp(dir, ".fm-upload-*")
+		if err != nil {
+			part.Close()
+			writeErr(w, err)
+			return
+		}
+		n, cpErr := io.Copy(tmp, part)
+		part.Close()
+		if cpErr != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			writeErr(w, fmt.Errorf("写入失败: %w", cpErr))
+			return
+		}
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			writeErr(w, err)
+			return
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(tmp.Name())
+			writeErr(w, err)
+			return
+		}
+		_ = os.Chmod(tmp.Name(), 0o644)
+		if err := os.Rename(tmp.Name(), dst); err != nil {
+			os.Remove(tmp.Name())
+			writeErr(w, err)
+			return
+		}
+		saved = append(saved, base)
+		log.Printf("[file-manager] 上传完成 %s (%d 字节)", dst, n)
+	}
+	if len(saved) == 0 {
+		writeErr(w, errors.New("没有收到文件"))
 		return
 	}
-	r.ParseMultipartForm(64 << 20) // 64MB
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	defer file.Close()
-	target := filepath.Join(dir, filepath.Base(header.Filename))
-	out, err := os.Create(target)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, file); err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"ok": true, "file": header.Filename})
+	writeJSON(w, map[string]any{"ok": true, "files": saved})
 }
 
 // POST /api/mkdir  {"path": "/foo/bar"} 递归新建目录
@@ -337,8 +548,7 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if req.NewName == "" || strings.ContainsAny(req.NewName, "/\\") ||
-		req.NewName == "." || req.NewName == ".." {
+	if !validName(req.NewName) {
 		writeErr(w, errors.New("非法的新名称"))
 		return
 	}
@@ -347,7 +557,7 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if p == root {
+	if isRoot(p) {
 		writeErr(w, errors.New("不能重命名根目录"))
 		return
 	}
@@ -372,7 +582,7 @@ func handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if p == root {
+	if isRoot(p) {
 		writeErr(w, errors.New("不能删除根目录"))
 		return
 	}
@@ -383,71 +593,204 @@ func handleDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true})
 }
 
-// ---------- 挂载磁盘 ----------
-
-type diskInfo struct {
-	Mountpoint string  `json:"mountpoint"`
-	Device     string  `json:"device"`
-	FSType     string  `json:"fstype"`
-	Total      uint64  `json:"total"`
-	Used       uint64  `json:"used"`
-	Free       uint64  `json:"free"`
-	Percent    float64 `json:"percent"`
+// POST /api/delete-batch  {"paths": ["a","b"]} 批量删除（跳过根目录与非法项）
+func handleDeleteAll(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	deleted, failed := []string{}, []string{}
+	for _, rel := range req.Paths {
+		p, err := resolve(rel)
+		if err != nil || isRoot(p) {
+			failed = append(failed, rel)
+			continue
+		}
+		if err := os.RemoveAll(p); err != nil {
+			failed = append(failed, rel)
+			continue
+		}
+		deleted = append(deleted, rel)
+	}
+	writeJSON(w, map[string]any{"ok": len(failed) == 0, "deleted": deleted, "failed": failed})
 }
 
-// handleDisks 列出真实磁盘/挂载点及使用率（读取 /proc/mounts + statfs），
-// 外接 U 盘/移动硬盘挂载后即可在此显示并一键进入。
-func handleDisks(w http.ResponseWriter, r *http.Request) {
-	data, err := os.ReadFile("/proc/mounts")
+// POST /api/copy  {"paths": ["a","b"], "dest": "/target"} 复制到目标目录
+func handleCopy(w http.ResponseWriter, r *http.Request) {
+	doTransfer(w, r, false)
+}
+
+// POST /api/move  {"paths": ["a","b"], "dest": "/target"} 移动到目标目录
+func handleMove(w http.ResponseWriter, r *http.Request) {
+	doTransfer(w, r, true)
+}
+
+// transferReq 是复制/移动共用的请求体。
+type transferReq struct {
+	Paths []string `json:"paths"`
+	Dest  string   `json:"dest"`
+}
+
+// doTransfer 执行批量复制/移动。move 以参数传入（不可用包级变量：
+// HTTP 处理器天然并发，共享状态会让并发请求互相串改操作类型）。
+func doTransfer(w http.ResponseWriter, r *http.Request, move bool) {
+	var req transferReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if len(req.Paths) == 0 {
+		writeErr(w, errors.New("未选择任何条目"))
+		return
+	}
+	dest, err := resolve(req.Dest)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	seen := map[string]bool{}
-	out := []diskInfo{}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		dev, mp, fstype := fields[0], fields[1], fields[2]
-		// 只统计真实设备（/dev/*）与绑定/overlay 挂载，跳过 proc/sysfs/tmpfs 等伪文件系统
-		if !strings.HasPrefix(dev, "/dev/") && !strings.HasPrefix(dev, "/") {
-			continue
-		}
-		if strings.HasPrefix(fstype, "fuse.") || fstype == "squashfs" {
-			continue
-		}
-		if seen[mp] {
-			continue
-		}
-		seen[mp] = true
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(mp, &st); err != nil {
-			continue
-		}
-		total := st.Blocks * uint64(st.Bsize)
-		free := st.Bavail * uint64(st.Bsize)
-		used := total - free
-		percent := 0.0
-		if total > 0 {
-			percent = float64(used) / float64(total) * 100
-		}
-		out = append(out, diskInfo{Mountpoint: mp, Device: dev, FSType: fstype, Total: total, Used: used, Free: free, Percent: percent})
+	if st, err := os.Stat(dest); err != nil || !st.IsDir() {
+		writeErr(w, errors.New("目标目录不存在"))
+		return
 	}
-	writeJSON(w, map[string]any{"disks": out})
+	done, failed := []string{}, []string{}
+	for _, rel := range req.Paths {
+		src, err := resolve(rel)
+		if err != nil || isRoot(src) {
+			failed = append(failed, rel)
+			continue
+		}
+		target := filepath.Join(dest, filepath.Base(src))
+		if target == src {
+			failed = append(failed, rel) // 目标即自身
+			continue
+		}
+		if move {
+			err = os.Rename(src, target)
+			if err != nil {
+				// 跨设备移动：退化为「复制 + 删除」
+				if err = copyPath(src, target); err == nil {
+					err = os.RemoveAll(src)
+				}
+			}
+		} else {
+			err = copyPath(src, target)
+		}
+		if err != nil {
+			action := "复制"
+			if move {
+				action = "移动"
+			}
+			log.Printf("[file-manager] %s失败 %s -> %s: %v", action, src, target, err)
+			failed = append(failed, rel)
+			continue
+		}
+		done = append(done, rel)
+	}
+	writeJSON(w, map[string]any{"ok": len(failed) == 0, "done": done, "failed": failed})
+}
+
+// copyPath 递归复制文件或目录（保留权限位）。
+func copyPath(src, dst string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		if info.Size() > maxCopyBytes {
+			return fmt.Errorf("文件过大（超过 %dGB）", maxCopyBytes>>30)
+		}
+		if err := copyFile(src, dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dst, info.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	children, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, c := range children {
+		if err := copyPath(filepath.Join(src, c.Name()), filepath.Join(dst, c.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyFile 复制单个文件（流式，内存恒定）。
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// isRoot 判断路径是否就是根目录本身。
+func isRoot(p string) bool {
+	a, err1 := filepath.Abs(p)
+	b, err2 := filepath.Abs(root)
+	return err1 == nil && err2 == nil && a == b
 }
 
 // ---------- 工具 ----------
 
+// urlEncode 对文件名做 RFC 5987 百分号编码（下载响应头用）。
+func urlEncode(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
 }
 
+// writeErr 按错误类型映射 HTTP 状态码：
+// 权限不足 403、不存在 404、越界 400，其余 500——让前端能分辨病因而不是一律「请求错误」。
 func writeErr(w http.ResponseWriter, err error) {
-	w.WriteHeader(http.StatusBadRequest)
-	writeJSON(w, map[string]string{"error": err.Error()})
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, errOutOfRange):
+		code = http.StatusBadRequest
+	case errors.Is(err, fs.ErrPermission):
+		code = http.StatusForbidden
+	case errors.Is(err, fs.ErrNotExist):
+		code = http.StatusNotFound
+	case errors.Is(err, fs.ErrExist):
+		code = http.StatusConflict
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
 func envOr(key, def string) string {

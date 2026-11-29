@@ -2,6 +2,13 @@
 <!--
   网页终端（轻量：xterm.js + WebSocket）
   经面板网关 /p/terminal/ 访问；WS 用相对路径，自动适配宿主。
+
+  运维向改进：
+    1. 尺寸自适应：FitAddon + ResizeObserver，容器/窗口/全屏变化都会重新计算并通知后端 resize；
+    2. 断线提示与重连：状态点实时显示，断开后给出明确原因与「重新连接」按钮，并自动退避重连；
+    3. 复制粘贴：Ctrl+Shift+C 复制选中内容、Ctrl+Shift+V 粘贴、右键菜单（复制/粘贴/清屏/全屏）；
+    4. 全屏：按钮切换浏览器全屏，失败时退回「铺满视口」模式；
+    5. 平台降级：先探测 api/info，Windows 等无 PTY 的平台直接显示原因，不再给出含糊的连接失败。
 -->
 <html lang="zh-CN">
 <head>
@@ -10,34 +17,80 @@
 <title>终端</title>
 <link rel="stylesheet" href="lib/xterm.css">
 <style>
-  :root { --bg:#f6f4ef; --panel:#ffffff; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; }
+  :root { --bg:#f6f4ef; --panel:#ffffff; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; --ok:#7fa05e; --warn:#d9a441; --danger:#c2715f; }
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; height:100vh; display:flex; flex-direction:column; padding:14px; gap:10px; }
-  .bar { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted); }
-  .bar b { color:var(--accent); font-weight:600; }
+  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; height:100vh; display:flex; flex-direction:column; padding:12px; gap:9px; overflow:hidden; }
+
+  /* ---------- 顶栏 ---------- */
+  .bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); }
+  .bar b { color:var(--accent); font-weight:600; font-size:13px; }
+  .status { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:99px; background:var(--panel); border:1px solid var(--border); }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--muted); }
+  .dot.ok { background:var(--ok); }
+  .dot.bad { background:var(--danger); }
+  .dot.wait { background:var(--warn); animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+  .spacer { margin-left:auto; }
+  .btn { background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:4px 11px; font-size:12.5px; cursor:pointer; }
+  .btn:hover { border-color:var(--accent); color:#5e7f58; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .hint { font-size:12px; color:var(--muted); }
+
+  /* ---------- 提示条 ---------- */
+  .banner { display:none; padding:9px 13px; border-radius:10px; font-size:12.5px; line-height:1.6; border:1px solid; }
+  .banner.show { display:block; }
+  .banner.err { background:#fbf1ee; border-color:#e8c7bd; color:#9c5140; }
+  .banner.info { background:#f4f6ef; border-color:#dfe4d3; color:#5f6b4f; }
+
+  /* ---------- 终端容器 ---------- */
   .term-box {
-    flex:1; background:#1e1e1e; border:1px solid var(--border); border-radius:12px;
-    padding:10px 8px; overflow:hidden;
+    flex:1; min-height:0; position:relative; background:#1e1e1e;
+    border:1px solid var(--border); border-radius:12px; padding:8px 6px; overflow:hidden;
   }
   #term { width:100%; height:100%; }
-  .hint { font-size:12px; color:var(--muted); }
+  /* 全屏兜底：浏览器全屏 API 被 iframe 策略拒绝时，用铺满视口的 CSS 方案 */
+  body.pseudo-fs .term-box { position:fixed; inset:0; z-index:9999; border-radius:0; border:none; }
+  body.pseudo-fs .bar, body.pseudo-fs .banner { display:none; }
+
+  /* ---------- 右键菜单 ---------- */
+  .menu { position:fixed; z-index:10000; display:none; min-width:132px; padding:5px; background:var(--panel); border:1px solid var(--border); border-radius:9px; box-shadow:0 8px 24px rgba(60,50,30,.14); font-size:13px; }
+  .menu.show { display:block; }
+  .menu div { padding:6px 10px; border-radius:6px; cursor:pointer; }
+  .menu div:hover { background:#f1f2ec; }
 </style>
 </head>
 <body>
   <div class="bar">
     <b>💻 终端</b>
-    <span id="conn">连接中…</span>
-    <span class="hint">· 退出登录或关闭页面后会话自动结束</span>
+    <span class="status"><span class="dot wait" id="dot"></span><span id="conn">连接中…</span></span>
+    <span class="hint">· 关闭页面或退出登录后会话自动结束</span>
+    <div class="spacer"></div>
+    <button class="btn" id="btn-reconnect" disabled>重新连接</button>
+    <button class="btn" id="btn-copy">复制</button>
+    <button class="btn" id="btn-paste">粘贴</button>
+    <button class="btn" id="btn-clear">清屏</button>
+    <button class="btn" id="btn-fs" title="全屏 (Esc 退出)">⛶ 全屏</button>
   </div>
-  <div class="term-box"><div id="term"></div></div>
+
+  <div class="banner err" id="banner-err"><span id="err-text"></span></div>
+  <div class="banner info" id="banner-unsupported"></div>
+
+  <div class="term-box" id="term-box"><div id="term"></div></div>
+  <div class="menu" id="menu">
+    <div data-act="copy">复制</div>
+    <div data-act="paste">粘贴</div>
+    <div data-act="clear">清屏</div>
+    <div data-act="fs">全屏切换</div>
+  </div>
 
 <script src="lib/xterm.js"></script>
 <script src="lib/fit.js"></script>
 <script>
-/* ---------- 初始化终端 ---------- */
+/* ================= 初始化终端 ================= */
 const term = new Terminal({
   cursorBlink: true,
   fontSize: 13,
+  scrollback: 5000,
   fontFamily: 'ui-monospace, Consolas, "Courier New", monospace',
   theme: {
     background: '#1e1e1e', foreground: '#e8e6df',
@@ -48,30 +101,247 @@ const term = new Terminal({
 });
 term.open(document.getElementById('term'));
 
-/* ---------- WebSocket 桥接（相对路径 → 面板网关） ---------- */
-const wsBase = location.pathname.replace(/\/[^/]*$/, '');
-const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-const ws = new WebSocket(proto + location.host + wsBase + '/ws');
-ws.binaryType = 'arraybuffer';
-const connEl = document.getElementById('conn');
-
-ws.onopen = () => { connEl.textContent = '已连接'; sendResize(); };
-ws.onclose = () => { connEl.textContent = '已断开'; term.write('\r\n\x1b[31m[连接已断开]\x1b[0m\r\n'); };
-ws.onerror = () => { connEl.textContent = '连接错误'; };
-ws.onmessage = (e) => { term.write(new Uint8Array(e.data)); };
-term.onData((d) => { if (ws.readyState === 1) ws.send(d); });
-
-/* ---------- 自适应尺寸 ---------- */
 const fitAddon = new FitAddon.FitAddon();
 term.loadAddon(fitAddon);
 
-function sendResize() {
-  fitAddon.fit();
-  if (ws.readyState === 1) {
-    ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+const el = (id) => document.getElementById(id);
+const dot = el('dot'), connEl = el('conn'), box = el('term-box');
+
+/* ================= 连接状态 ================= */
+const st = {
+  ws: null,
+  supported: true,
+  tries: 0,
+  timer: null,
+  manual: false,   // 用户主动断开/重连时不再自动重试
+};
+
+function setStatus(kind, text) {
+  dot.className = 'dot ' + kind;   // ok / bad / wait
+  connEl.textContent = text;
+}
+
+/* 显示/隐藏错误横幅 */
+function showErr(msg) {
+  if (!msg) { el('banner-err').className = 'banner err'; return; }
+  el('err-text').textContent = msg;
+  el('banner-err').className = 'banner err show';
+}
+
+/* ================= WebSocket（相对路径 → 面板网关） ================= */
+function wsURL() {
+  const base = location.pathname.replace(/\/[^/]*$/, '');
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  return proto + location.host + base + '/ws';
+}
+
+function connect() {
+  clearTimeout(st.timer);
+  if (st.ws && (st.ws.readyState === 0 || st.ws.readyState === 1)) return;
+  st.manual = false;
+  setStatus('wait', '连接中…');
+  el('btn-reconnect').disabled = true;
+  showErr('');
+
+  let ws;
+  try {
+    ws = new WebSocket(wsURL());
+  } catch (e) {
+    scheduleReconnect('无法建立连接: ' + e.message);
+    return;
+  }
+  ws.binaryType = 'arraybuffer';
+  st.ws = ws;
+
+  ws.onopen = () => {
+    st.tries = 0;
+    setStatus('ok', '已连接');
+    el('btn-reconnect').disabled = false;
+    showErr('');
+    fitAndNotify();          // 连上后立刻同步一次尺寸，避免 80x24 与容器不一致
+    term.focus();
+  };
+
+  ws.onmessage = (e) => {
+    if (typeof e.data === 'string') term.write(e.data);        // 服务端提示（如 shell 已退出）
+    else term.write(new Uint8Array(e.data));                   // PTY 输出
+  };
+
+  ws.onerror = () => {
+    // onerror 之后必然触发 onclose，这里只更新文案，重连交给 onclose
+    if (st.ws === ws && ws.readyState !== 1) setStatus('bad', '连接错误');
+  };
+
+  ws.onclose = (ev) => {
+    if (st.ws !== ws) return;
+    st.ws = null;
+    el('btn-reconnect').disabled = false;
+    if (st.manual) { setStatus('bad', '已断开'); return; }
+    if (!st.supported) { setStatus('bad', '该平台不支持'); return; }
+    const why = ev && ev.code ? '（代码 ' + ev.code + (ev.reason ? '：' + ev.reason : '') + '）' : '';
+    scheduleReconnect('连接已断开' + why + '，正在尝试重新连接…');
+  };
+}
+
+/* 退避重连：2s / 4s / 8s / 15s 上限，避免疯狂打日志 */
+function scheduleReconnect(msg) {
+  st.tries++;
+  const delay = Math.min(2000 * Math.pow(2, Math.min(st.tries - 1, 3)), 15000);
+  setStatus('bad', '已断开，' + Math.round(delay / 1000) + 's 后重连');
+  showErr(msg + '（第 ' + st.tries + ' 次尝试，' + Math.round(delay / 1000) + ' 秒后重试）');
+  clearTimeout(st.timer);
+  st.timer = setTimeout(connect, delay);
+}
+
+term.onData((d) => {
+  if (st.ws && st.ws.readyState === 1) st.ws.send(d);
+});
+
+/* ================= 尺寸自适应 ================= */
+let resizeTimer = null;
+function fitAndNotify() {
+  try { fitAddon.fit(); } catch (e) { /* 容器尺寸为 0 时忽略 */ }
+  if (st.ws && st.ws.readyState === 1 && term.cols > 0 && term.rows > 0) {
+    st.ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
   }
 }
-window.addEventListener('resize', sendResize);
+/* 合并短时间内的多次尺寸变化（拖动窗口时 ResizeObserver 会连续触发） */
+function fitSoon() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(fitAndNotify, 120);
+}
+
+window.addEventListener('resize', fitSoon);
+if (window.ResizeObserver) new ResizeObserver(fitSoon).observe(box);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) fitSoon(); });
+document.addEventListener('fullscreenchange', () => {
+  el('btn-fs').textContent = document.fullscreenElement ? '⛶ 退出全屏' : '⛶ 全屏';
+  fitSoon();
+});
+
+/* ================= 复制 / 粘贴 =================
+   Ctrl+C 必须留给 shell（发送 SIGINT），所以复制用 Ctrl+Shift+C；
+   Ctrl+Shift+V 走剪贴板 API，失败时提示使用浏览器原生 Ctrl+V。 */
+async function copySelection() {
+  const sel = term.getSelection();
+  if (!sel) { return false; }
+  try {
+    await navigator.clipboard.writeText(sel);
+  } catch (e) {
+    // 非安全上下文 / iframe 权限被拒时退回 execCommand
+    const ta = document.createElement('textarea');
+    ta.value = sel; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    document.body.removeChild(ta);
+    if (!ok) return false;
+  }
+  term.clearSelection();
+  return true;
+}
+
+async function pasteClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) { term.paste(text); return true; }
+    return false;
+  } catch (e) {
+    // 浏览器不允许读取剪贴板（权限/非安全上下文），提示用户用原生粘贴
+    showErr('无法读取剪贴板（浏览器权限限制），请在终端内按 Ctrl+V / Cmd+V 粘贴。');
+    term.focus();
+    return false;
+  }
+}
+
+term.attachCustomKeyEventHandler((ev) => {
+  if (ev.type !== 'keydown') return true;
+  const mod = ev.ctrlKey || ev.metaKey;
+  if (mod && ev.shiftKey && (ev.key === 'C' || ev.key === 'c')) {
+    if (term.hasSelection()) { copySelection(); return false; }
+    return true;   // 无选区时按普通 Ctrl+C 送到 shell
+  }
+  if (mod && ev.shiftKey && (ev.key === 'V' || ev.key === 'v')) {
+    pasteClipboard();
+    return false;
+  }
+  return true;
+});
+
+/* 右键菜单：有选区时默认复制，否则粘贴 */
+const menu = el('menu');
+box.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  menu.style.left = Math.min(ev.clientX, window.innerWidth - 150) + 'px';
+  menu.style.top = Math.min(ev.clientY, window.innerHeight - 150) + 'px';
+  menu.className = 'menu show';
+});
+document.addEventListener('click', () => { menu.className = 'menu'; });
+menu.addEventListener('click', (ev) => {
+  const act = ev.target && ev.target.getAttribute('data-act');
+  if (!act) return;
+  menu.className = 'menu';
+  if (act === 'copy') copySelection();
+  if (act === 'paste') pasteClipboard();
+  if (act === 'clear') term.clear();
+  if (act === 'fs') toggleFullscreen();
+});
+
+el('btn-copy').addEventListener('click', async () => {
+  if (!(await copySelection())) showErr('请先选中要复制的文本。');
+});
+el('btn-paste').addEventListener('click', () => { pasteClipboard(); });
+el('btn-clear').addEventListener('click', () => { term.clear(); });
+el('btn-reconnect').addEventListener('click', () => {
+  clearTimeout(st.timer);
+  if (st.ws) { st.manual = true; try { st.ws.close(); } catch (e) {} st.ws = null; }
+  st.tries = 0;
+  connect();
+});
+
+/* ================= 全屏 ================= */
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+    return;
+  }
+  const req = box.requestFullscreen || box.webkitRequestFullscreen;
+  if (req) {
+    const p = req.call(box);
+    if (p && p.catch) p.catch(() => document.body.classList.toggle('pseudo-fs'));
+  } else {
+    document.body.classList.toggle('pseudo-fs');   // iframe 未授权全屏时的兜底
+  }
+  fitSoon();
+}
+el('btn-fs').addEventListener('click', toggleFullscreen);
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && document.body.classList.contains('pseudo-fs')) {
+    document.body.classList.remove('pseudo-fs'); fitSoon();
+  }
+});
+
+/* ================= 启动：先探测平台能力 ================= */
+(async function boot() {
+  fitAndNotify();
+  try {
+    const info = await (await fetch('api/info', { cache: 'no-store' })).json();
+    if (info && info.supported === false) {
+      st.supported = false;
+      setStatus('bad', '该平台不支持');
+      connEl.textContent = '该平台不支持网页终端';
+      el('banner-unsupported').textContent = 'ⓘ ' + (info.reason || '该平台暂不支持网页终端');
+      el('banner-unsupported').className = 'banner info show';
+      el('btn-reconnect').disabled = true;
+      el('btn-paste').disabled = true;
+      term.writeln('\x1b[33m' + (info.reason || '该平台暂不支持网页终端') + '\x1b[0m');
+      return;
+    }
+  } catch (e) {
+    // 探测失败不阻断连接，交给 WebSocket 的错误处理
+  }
+  connect();
+})();
 </script>
 </body>
 </html>

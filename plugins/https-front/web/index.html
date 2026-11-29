@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HTTPS 网关 · IotaPanel</title>
 <style>
-  :root { --bg:#f6f4ef; --card:#ffffff; --text:#33393f; --muted:#7e8a94; --accent:#5e7f58; --ok:#5e7f58; --err:#c46a5a; --border:#e4e0d6; }
+  :root { --bg:#f6f4ef; --card:#ffffff; --text:#33393f; --muted:#7e8a94; --accent:#5e7f58; --ok:#5e7f58; --warn:#b3832a; --err:#c46a5a; --border:#e4e0d6; }
   * { box-sizing:border-box; margin:0; padding:0; }
   body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; min-height:100vh; padding:24px; }
   .wrap { max-width:680px; margin:0 auto; }
@@ -20,22 +20,77 @@
   .hint { font-size:12px; color:var(--muted); margin-top:5px; }
   button { background:var(--accent); color:#fff; border:none; border-radius:6px; padding:10px 22px; font-size:14px; cursor:pointer; }
   button:hover { opacity:.9; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  button.ghost { background:#fff; color:var(--accent); border:1px solid var(--accent); padding:6px 12px; font-size:12px; }
   #msg { margin-top:12px; font-size:13px; min-height:18px; }
   #msg.ok { color:var(--ok); } #msg.err { color:var(--err); }
   .st { display:flex; gap:18px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   .st b { color:var(--text); font-weight:600; }
+  /* 证书到期：远程运维第一眼要看到的信息，单独放大 */
+  .cert-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+  .cert-label { font-size:12px; color:var(--muted); letter-spacing:.5px; }
+  .cert-date { font-size:26px; font-weight:600; line-height:1.3; }
+  .cert-meta { font-size:13px; color:var(--muted); margin-top:10px; }
+  .pill { display:inline-block; padding:4px 10px; border-radius:14px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .pill.ok { background:#eaf1e8; color:var(--ok); }
+  .pill.warn { background:#faf3e3; color:var(--warn); }
+  .pill.err { background:#f7e6e2; color:var(--err); }
+  .pill.unknown { background:#eef0f1; color:var(--muted); }
+  .banner { display:flex; align-items:flex-start; gap:10px; }
+  .banner .t { font-weight:600; }
+  .banner .d { font-size:13px; color:var(--muted); margin-top:6px; line-height:1.6; }
+  .banner .d code { background:#fff; }
+  code { background:#f6f4ef; padding:2px 6px; border-radius:4px; font-size:12px; word-break:break-all; }
+  #panel-warn { border-color:#d9b45a; background:#faf3e3; }
+  #panel-warn .t { color:#a07d2a; }
+  #cert-warn { border-color:#d9b45a; background:#faf3e3; }
+  #cert-warn .t { color:#a07d2a; }
+  #tls-error { border-color:#c46a5a; background:#f7e6e2; }
+  #tls-error .t { color:#a84a3b; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>🔒 HTTPS 网关</h1>
   <div class="sub">为面板提供 HTTPS 入口（TLS 终结 + 反代回面板）。保存配置后插件会自动重启生效。</div>
-  <div class="card st" id="status"></div>
-  <div class="card" id="panel-warn" style="display:none;border-color:#d9b45a;background:#faf3e3">
-    <b style="color:#a07d2a">⚠️ 面板 HTTP 端口仍对外暴露</b>
-    <div style="font-size:13px;color:#d9b45a;margin-top:6px">面板当前监听 <code id="pw-listen">?</code>，公网仍可直接用 <code>http://服务器IP:8787</code> 访问（绕过 HTTPS）。点击下方按钮自动改为仅本机监听并重启面板。</div>
-    <div style="margin-top:10px"><button onclick="applyPanelSetup()">一键应用安全设置并重启面板</button></div>
+
+  <!-- 证书状态：到期日放大展示，剩余天数分级着色 -->
+  <div class="card">
+    <div class="cert-head">
+      <div>
+        <div class="cert-label">证书到期时间</div>
+        <div class="cert-date" id="cert-expiry">—</div>
+      </div>
+      <div><span class="pill unknown" id="cert-badge">加载中…</span></div>
+    </div>
+    <div class="cert-meta" id="cert-meta"></div>
   </div>
+
+  <!-- TLS 反代异常原因（证书读不到、监听失败、panel_addr 写错等），直接从插件状态接口取 -->
+  <div class="card banner" id="tls-error" style="display:none">
+    <div>
+      <div class="t">⚠️ HTTPS 服务异常</div>
+      <div class="d" id="tls-error-text"></div>
+      <div class="d">修正下面的配置并保存，插件重启后会自动重试。配置页始终可用，不会因为配错而失联。</div>
+    </div>
+  </div>
+
+  <!-- ACME 续期疑似失败：autocert 没有失败回调，插件靠「剩余天数 + 证书文件指纹」推断 -->
+  <div class="card banner" id="cert-warn" style="display:none">
+    <div>
+      <div class="t">⚠️ 证书自动续期疑似失败</div>
+      <div class="d" id="cert-warn-text"></div>
+    </div>
+  </div>
+
+  <div class="card banner" id="panel-warn" style="display:none">
+    <div>
+      <div class="t">⚠️ 面板 HTTP 端口仍对外暴露</div>
+      <div class="d">面板当前监听 <code id="pw-listen">?</code>，公网仍可直接用 <code>http://服务器IP:8787</code> 访问（绕过 HTTPS）。点击下方按钮自动改为仅本机监听并重启面板。</div>
+      <div style="margin-top:10px"><button onclick="applyPanelSetup()" id="pw-btn">一键应用安全设置并重启面板</button></div>
+    </div>
+  </div>
+
   <div class="card">
     <div class="row">
       <div class="field"><label>证书方式</label>
@@ -58,11 +113,77 @@
       <div class="field"><label>HTTP-01 挑战端口</label><input id="acme_http_addr" placeholder=":80"></div>
     </div>
     <div class="hint">面板需改为仅本机监听并开启受信反代模式（<code>etc/.env</code>：<code>LISTEN_ADDR=127.0.0.1:8787</code> + <code>PANEL_TRUST_PROXY=1</code>）后重启面板。</div>
-    <div style="margin-top:16px"><button onclick="save()">保存并重启</button></div>
-    <div id="msg"></div>
+    <div style="margin-top:16px">
+      <button onclick="save()" id="save-btn">保存并重启</button>
+      <button class="ghost" onclick="refreshStatus()" title="重新读取插件状态与证书到期时间">刷新状态</button>
+    </div>
+    <div id="msg" role="status" aria-live="polite"></div>
   </div>
 </div>
 <script>
+// 上次从服务端读到、用于变更确认的配置快照
+let lastLoaded = { mode:'', listen:'' };
+
+// esc 统一转义后再拼 HTML：配置可能被手工编辑过，避免把文件内容当标记执行
+function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function msg(t, ok){ const el = document.getElementById('msg'); el.textContent = t; el.className = ok ? 'ok' : 'err'; }
+function modeLabel(m){ return {selfsigned:'自签证书', cert:'已有证书', acme:"Let's Encrypt"}[m] || m || '-'; }
+
+async function refreshStatus() {
+  const st = await (await fetch('api/status')).json();
+
+  // 证书到期：日期放大 + 剩余天数分级
+  const dateEl = document.getElementById('cert-expiry');
+  const badge = document.getElementById('cert-badge');
+  const meta = document.getElementById('cert-meta');
+  const days = typeof st.cert_days_left === 'number' ? st.cert_days_left : -1;
+  const hasCert = st.cert_expiry && st.cert_expiry !== '-';
+  dateEl.textContent = hasCert ? st.cert_expiry : (st.mode === 'acme' ? '尚未签发' : '未找到证书');
+  if (!hasCert) {
+    badge.className = 'pill unknown';
+    badge.textContent = st.mode === 'acme' ? '等待首次签发' : '无证书';
+  } else if (days < 0) {
+    badge.className = 'pill err';
+    badge.textContent = '已过期';
+  } else if (days <= 14) {
+    badge.className = 'pill err';
+    badge.textContent = '剩余 ' + days + ' 天，请尽快续期';
+  } else if (days <= 30) {
+    badge.className = 'pill warn';
+    badge.textContent = '剩余 ' + days + ' 天';
+  } else {
+    badge.className = 'pill ok';
+    badge.textContent = '剩余 ' + days + ' 天';
+  }
+  meta.innerHTML = '证书方式：<b>' + esc(modeLabel(st.mode)) + '</b> · 对外监听：<b>' + esc(st.listen || '-') + '</b>' +
+    ' · 面板监听：<b>' + esc(st.panel_listen || '全部网卡') + '</b> ' +
+    (st.panel_trust_proxy ? '<span style="color:var(--ok)">✓ 信任反代</span>' : '<span style="color:var(--err)">✗ 未开启信任反代</span>') +
+    (st.panel_exposed ? ' <span style="color:var(--err)">⚠ HTTP 仍对外暴露</span>' : ' <span style="color:var(--ok)">✓ 面板仅本机可达</span>');
+
+  // TLS 启动错误直接显示原因，省去翻日志
+  const errBox = document.getElementById('tls-error');
+  if (st.tls_error) {
+    errBox.style.display = '';
+    document.getElementById('tls-error-text').textContent = st.tls_error;
+  } else {
+    errBox.style.display = 'none';
+  }
+
+  // 续期疑似失败：服务仍在跑，只是证书快过期了，单独用黄色告警，不混进「服务异常」
+  const warnBox = document.getElementById('cert-warn');
+  if (st.cert_warning) {
+    warnBox.style.display = '';
+    document.getElementById('cert-warn-text').textContent = st.cert_warning;
+  } else {
+    warnBox.style.display = 'none';
+  }
+
+  const needFix = st.panel_exposed || !st.panel_trust_proxy;
+  document.getElementById('panel-warn').style.display = needFix ? '' : 'none';
+  if (st.panel_exposed) document.getElementById('pw-listen').textContent = st.panel_listen || '全部网卡(:8787)';
+  return st;
+}
+
 async function load() {
   try {
     const d = await (await fetch('api/config')).json();
@@ -74,40 +195,52 @@ async function load() {
     document.getElementById('domain').value = d.domain || '';
     document.getElementById('email').value = d.email || '';
     document.getElementById('acme_http_addr').value = d.acme_http_addr || ':80';
+    lastLoaded = { mode: d.mode || 'selfsigned', listen: d.listen || ':8443' };
     toggleRows();
-    const st = await (await fetch('api/status')).json();
-    document.getElementById('status').innerHTML =
-      '模式：<b>' + (st.mode || '-') + '</b> 监听：<b>' + (st.listen || '-') + '</b> 证书到期：<b>' + (st.cert_expiry || '-') + '</b>' +
-      '<br>面板监听：<b>' + (st.panel_listen || '全部网卡') + '</b> ' +
-      (st.panel_exposed ? '<span style="color:var(--err)">⚠ 对外暴露</span>' : '<span style="color:var(--ok)">✓ 仅本机可达</span>') +
-      ' 信任反代：<b>' + (st.panel_trust_proxy ? '<span style="color:var(--ok)">✓ 已开启</span>' : '<span style="color:var(--err)">✗ 未开启</span>') + '</b>';
-    const needFix = st.panel_exposed || !st.panel_trust_proxy;
-    document.getElementById('panel-warn').style.display = needFix ? '' : 'none';
-    if (st.panel_exposed) document.getElementById('pw-listen').textContent = st.panel_listen || '全部网卡(:8787)';
-  } catch (e) { msg('加载配置失败: ' + e, false); }
+    await refreshStatus();
+  } catch (e) { msg('加载配置失败：' + e.message + '（可点「刷新状态」重试）', false); }
 }
+
+// pollStatus 插件重启期间网关会短暂 502，这里重试数秒，成功后刷新证书信息
+async function pollStatus(times, delay) {
+  for (let i = 0; i < times; i++) {
+    await new Promise(r => setTimeout(r, delay));
+    try { return await refreshStatus(); } catch (e) { /* 还在重启，继续重试 */ }
+  }
+  return null;
+}
+
 async function applyPanelSetup() {
+  // 会重启面板，当前页面必然断开：这是危险操作，必须先确认
+  if (!confirm('将把面板监听改为 127.0.0.1:8787（仅本机）并开启信任反代，随后重启面板。\n\n重启期间当前页面会断开约数秒，确认继续？')) return;
+  const btn = document.getElementById('pw-btn');
+  btn.disabled = true; btn.textContent = '正在应用…';
   try {
     const r = await fetch('api/panel-setup', { method: 'POST' });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || '设置失败');
-    msg('已写入面板配置，正在重启面板…', true);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    msg('✓ 已写入面板配置（LISTEN_ADDR=' + (d.listen_addr || '127.0.0.1:8787') + '），正在重启面板…', true);
     setTimeout(async () => {
       try {
         const rr = await fetch('/api/system/restart', { method: 'POST' });
-        if (!rr.ok) throw new Error('重启请求失败');
-        msg('面板重启中，约 2 秒后恢复，请刷新本页验证。', true);
-      } catch (e) { msg('配置已写入，但面板重启失败：' + e.message + '（请手动 panel restart）', false); }
+        if (!rr.ok) throw new Error('HTTP ' + rr.status);
+        msg('✓ 面板正在重启，约 2 秒后恢复，请刷新本页验证。', true);
+      } catch (e) { msg('配置已写入，但面板重启请求失败：' + e.message + '（请手动 panel restart）', false); }
+      btn.disabled = false; btn.textContent = '一键应用安全设置并重启面板';
     }, 400);
-  } catch (e) { msg(e.message, false); }
+  } catch (e) {
+    msg('✗ 应用安全设置失败：' + e.message, false);
+    btn.disabled = false; btn.textContent = '一键应用安全设置并重启面板';
+  }
 }
+
 function toggleRows() {
   const m = document.getElementById('mode').value;
   document.getElementById('cert-row').style.display = m === 'cert' ? '' : 'none';
   document.getElementById('acme-row').style.display = m === 'acme' ? '' : 'none';
 }
 document.getElementById('mode').addEventListener('change', toggleRows);
-function msg(t, ok) { const el = document.getElementById('msg'); el.textContent = t; el.className = ok ? 'ok' : 'err'; }
+
 async function save() {
   const body = {
     mode: document.getElementById('mode').value,
@@ -119,20 +252,41 @@ async function save() {
     email: document.getElementById('email').value.trim(),
     acme_http_addr: document.getElementById('acme_http_addr').value.trim(),
   };
+  // 端口变更会导致当前 HTTPS 地址失效，先确认，避免运维把自己锁在门外
+  if (body.listen !== lastLoaded.listen) {
+    if (!confirm('对外 HTTPS 端口将从 ' + (lastLoaded.listen || '-') + ' 改为 ' + (body.listen || '-') + '。\n\n保存后需要用新端口访问，现在的地址会失效，确认保存？')) return;
+  }
+  const btn = document.getElementById('save-btn');
+  btn.disabled = true; const oldText = btn.textContent; btn.textContent = '保存中…';
   try {
     const r = await fetch('api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || '保存失败');
-    msg('配置已保存，正在重启插件…', true);
-    setTimeout(async () => {
-      try {
-        const rr = await fetch('/api/plugins/https-front/restart', { method: 'POST' });
-        const dd = await rr.json();
-        if (!rr.ok) throw new Error(dd.error || '重启失败');
-        msg('已重启，新配置生效（若端口/证书变化，请手动刷新本页）。', true);
-      } catch (e) { msg('保存成功，但自动重启失败：' + e.message + '（可到插件详情手动重启）', false); }
-    }, 300);
-  } catch (e) { msg(e.message, false); }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    lastLoaded = { mode: body.mode, listen: body.listen };
+    msg('✓ 配置已保存（证书方式：' + modeLabel(body.mode) + '，监听：' + body.listen + '），正在重启插件…', true);
+
+    // 重启插件：失败只是没生效，配置已落盘，所以提示里要说清楚这一点
+    try {
+      const rr = await fetch('/api/plugins/https-front/restart', { method: 'POST' });
+      const dd = await rr.json().catch(() => ({}));
+      if (!rr.ok) throw new Error(dd.error || ('HTTP ' + rr.status));
+    } catch (e) {
+      msg('✓ 配置已保存，但自动重启失败：' + e.message + '（请到插件详情手动重启）', false);
+      return;
+    }
+    const st = await pollStatus(6, 1000);
+    if (st && st.tls_error) {
+      msg('✗ 插件已重启，但 HTTPS 服务异常：' + st.tls_error, false);
+    } else if (st) {
+      msg('✓ 插件已重启，新配置生效。当前证书到期：' + (st.cert_expiry || '-') + (st.mode === 'acme' ? '（首次访问时自动签发）' : '') + '。若端口有变化，请用新端口访问。', true);
+    } else {
+      msg('配置已保存并已请求重启，但状态暂时读不到（可能仍在重启）。稍后点「刷新状态」确认。', false);
+    }
+  } catch (e) {
+    msg('✗ 保存失败：' + e.message, false);
+  } finally {
+    btn.disabled = false; btn.textContent = oldText;
+  }
 }
 load();
 </script>

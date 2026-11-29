@@ -1,7 +1,15 @@
 <!DOCTYPE html>
 <!--
   资源监控插件前端页面（纯 HTML/CSS/JS）
-  每 2 秒轮询一次 api/stats 展示 CPU / 内存 / 交换分区 / 负载 / 磁盘 / 进程 / 网络
+  每 2 秒轮询一次 api/stats 展示 CPU（总体 + 各核）/ 内存 / 交换分区 / 负载 /
+  磁盘 / 进程 TOP / 网络速率。
+
+  设计与实现要点（运维视角）：
+    1. 关键指标置顶：CPU、内存、磁盘、负载、网络速率一眼可见，异常值（如磁盘 >90%）标红；
+    2. 数值平滑：进度条用 CSS 过渡，数字用 rAF 缓动，避免每次轮询硬跳；
+    3. 断线友好：连续失败即显示「连接中断，正在重连」横幅 + 手动重连按钮，恢复后自动隐藏；
+    4. 页面隐藏时暂停轮询，避免后台标签页持续占用插件；
+    5. 后端每秒采样、前端每 2 秒取快照，因此展示值不会因多标签页而抖动。
 
   重要：所有 AJAX 使用【相对路径】(api/...)，
         经面板网关转发后为 /p/<插件名>/api/...（绝对路径 /api/... 会打到面板 404）。
@@ -12,164 +20,453 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>资源监控</title>
 <style>
-  :root { --bg:#f6f4ef; --panel:#ffffff; --panel2:#f1f2ec; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; --accent-hi:#5e7f58; --ok:#7fa05e; --warn:#d9a441; --danger:#c2715f; }
+  :root { --bg:#f6f4ef; --panel:#ffffff; --panel2:#f1f2ec; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; --accent-hi:#5e7f58; --ok:#7fa05e; --warn:#d9a441; --danger:#c2715f; --track:#f0eee7; }
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; padding:22px 26px; font-size:14px; }
-  h1 { font-size:17px; }
-  .sub { color:var(--muted); font-size:12px; margin:4px 0 16px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:14px; margin-bottom:16px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; }
-  .card h3 { font-size:13px; color:var(--muted); font-weight:500; margin-bottom:10px; }
-  .big { font-size:24px; font-weight:700; }
-  .bar-track { height:8px; background:var(--bg); border-radius:99px; overflow:hidden; margin-top:10px; }
-  .bar { height:100%; width:0%; border-radius:99px; background:linear-gradient(90deg,var(--accent),var(--ok)); transition:width .5s ease; }
-  .row { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px dashed var(--border); font-size:13px; }
-  .row:last-child { border-bottom:none; }
-  .muted { color:var(--muted); }
-  /* 进程表 & 网络 */
-  .card.wide { grid-column:1/-1; }
+  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; padding:20px 24px 28px; font-size:14px; }
+
+  /* ---------- 顶栏 ---------- */
+  .hdr { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-bottom:14px; }
+  .hdr h1 { font-size:17px; font-weight:700; }
+  .pill { display:inline-flex; align-items:center; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:99px; padding:4px 11px; font-size:12px; color:var(--muted); }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+  .dot.bad { background:var(--danger); }
+  .dot.warn { background:var(--warn); }
+  .meta { margin-left:auto; font-size:12px; color:var(--muted); display:flex; gap:14px; align-items:center; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  .dot.live { animation:pulse 2s ease-in-out infinite; }
+
+  /* ---------- 横幅 ---------- */
+  .banner { display:none; margin-bottom:14px; padding:11px 14px; border-radius:10px; font-size:13px; line-height:1.6; border:1px solid; }
+  .banner.show { display:block; }
+  .banner.err { background:#fbf1ee; border-color:#e8c7bd; color:#9c5140; }
+  .banner.info { background:#f4f6ef; border-color:#dfe4d3; color:#5f6b4f; }
+  .banner .btn { margin-left:10px; }
+
+  /* ---------- 卡片 ---------- */
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px 16px; min-width:0; }
+  .card h3 { font-size:12.5px; color:var(--muted); font-weight:500; margin-bottom:8px; display:flex; justify-content:space-between; gap:8px; }
+  .big { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.15; }
+  .big small { font-size:12.5px; font-weight:500; color:var(--muted); }
+  .sub2 { font-size:12px; color:var(--muted); margin-top:7px; font-variant-numeric:tabular-nums; }
+  .track { height:7px; background:var(--track); border-radius:99px; overflow:hidden; margin-top:9px; }
+  .bar { height:100%; width:0%; border-radius:99px; background:linear-gradient(90deg,var(--accent),var(--ok)); transition:width .6s cubic-bezier(.22,.61,.36,1), background .3s; }
+  .bar.warn { background:linear-gradient(90deg,#dcb457,#d9a441); }
+  .bar.danger { background:linear-gradient(90deg,#d08a76,#c2715f); }
+  .val-warn { color:var(--warn); }
+  .val-danger { color:var(--danger); }
+
+  /* ---------- 分区 ---------- */
+  .cols { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:12px; margin-bottom:12px; }
+  @media (max-width:860px) { .cols { grid-template-columns:1fr; } }
+  .cores { display:grid; grid-template-columns:repeat(auto-fill,minmax(88px,1fr)); gap:8px; }
+  .core { background:var(--panel2); border-radius:8px; padding:7px 9px; font-size:12px; }
+  .core .lbl { display:flex; justify-content:space-between; color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:5px; }
+  .core .ctrack { height:5px; background:#e9e7e0; border-radius:99px; overflow:hidden; }
+  .core .cbar { height:100%; width:0%; border-radius:99px; background:var(--accent); transition:width .6s cubic-bezier(.22,.61,.36,1), background .3s; }
+  .core .cbar.warn { background:var(--warn); }
+  .core .cbar.danger { background:var(--danger); }
+  #trend { width:100%; height:118px; display:block; margin-top:6px; }
+
+  /* ---------- 表格 ---------- */
+  .card.wide { margin-bottom:12px; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }
   th { color:var(--muted); font-weight:500; }
-  tr:hover td { background:var(--panel2); }
-  .num { text-align:right; font-family:ui-monospace,Consolas,monospace; }
-  .bar-mini { display:inline-block; width:90px; height:6px; background:var(--bg); border-radius:99px; overflow:hidden; vertical-align:middle; }
-  .bar-mini i { display:block; height:100%; background:var(--accent); }
-  .rate { color:var(--ok); font-family:ui-monospace,Consolas,monospace; }
+  tbody tr:hover td { background:var(--panel2); }
+  tbody tr:last-child td { border-bottom:none; }
+  .num { text-align:right; font-family:ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .pname { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
+  .bar-mini { display:inline-block; width:70px; height:5px; background:var(--track); border-radius:99px; overflow:hidden; vertical-align:middle; margin-right:8px; }
+  .bar-mini i { display:block; height:100%; background:var(--accent); border-radius:99px; transition:width .5s ease; }
+  .rate { font-family:ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .down { color:var(--accent-hi); }
+  .up { color:#a8763f; }
+  .empty { color:var(--muted); font-size:13px; }
+
+  /* ---------- 按钮 ---------- */
+  .btn { background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:4px 12px; font-size:12.5px; cursor:pointer; }
+  .btn:hover { border-color:var(--accent); color:var(--accent-hi); }
+  .btn:disabled { opacity:.5; cursor:default; }
 </style>
 </head>
 <body>
-  <h1>📈 资源监控</h1>
-  <div class="sub">主机：<span id="host" class="muted">-</span> · 每 2 秒自动刷新 · 进程按 CPU 排序</div>
-
-  <div class="grid">
-    <!-- CPU 使用率 -->
-    <div class="card">
-      <h3>CPU 使用率</h3>
-      <div class="big" id="cpu">-</div>
-      <div class="bar-track"><div class="bar" id="cpu-bar"></div></div>
-    </div>
-    <!-- 内存 -->
-    <div class="card">
-      <h3>内存</h3>
-      <div class="big" id="mem">-</div>
-      <div class="bar-track"><div class="bar" id="mem-bar"></div></div>
-      <div class="row" style="margin-top:10px"><span class="muted">已用 / 总量</span><span id="mem-used">-</span></div>
-      <div class="row"><span class="muted">可用</span><span id="mem-avail">-</span></div>
-    </div>
-    <!-- 交换分区 -->
-    <div class="card">
-      <h3>交换分区</h3>
-      <div class="big" id="swap">-</div>
-      <div class="bar-track"><div class="bar" id="swap-bar"></div></div>
-      <div class="row" style="margin-top:10px"><span class="muted">已用 / 总量</span><span id="swap-used">-</span></div>
-    </div>
-    <!-- 系统负载 -->
-    <div class="card">
-      <h3>系统负载 & 磁盘</h3>
-      <div class="row"><span class="muted">负载 (1/5/15)</span><span id="loads">-</span></div>
-      <div class="row"><span class="muted">运行时长</span><span id="uptime">-</span></div>
-      <div class="row"><span class="muted">磁盘 (/)</span><span id="disk-line">-</span></div>
-      <div class="bar-track"><div class="bar" id="disk-bar"></div></div>
-    </div>
-
-    <!-- 进程列表 -->
-    <div class="card wide">
-      <h3>进程（按 CPU 排序，前 15）</h3>
-      <table>
-        <thead><tr><th>PID</th><th>名称</th><th class="num">CPU %</th><th class="num">内存</th></tr></thead>
-        <tbody id="proc-body"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody>
-      </table>
-    </div>
-
-    <!-- 网络流量 -->
-    <div class="card wide">
-      <h3>网络流量</h3>
-      <div class="row"><span class="muted">下行速率</span><span class="rate" id="net-rx">-</span></div>
-      <div class="row"><span class="muted">上行速率</span><span class="rate" id="net-tx">-</span></div>
-      <div class="row"><span class="muted">累计接收 / 发送</span><span id="net-total">-</span></div>
+  <div class="hdr">
+    <h1>📈 资源监控</h1>
+    <span class="pill"><span class="dot live" id="status-dot"></span><span id="status-text">连接中…</span></span>
+    <span class="pill">主机 <b id="host" style="color:var(--text)">-</b></span>
+    <div class="meta">
+      <span id="meta-cores">-</span>
+      <span id="meta-uptime">运行时长 -</span>
+      <span id="meta-time">最近更新 -</span>
+      <button class="btn" id="btn-refresh" title="立即刷新">刷新</button>
     </div>
   </div>
 
+  <div class="banner err" id="banner-err">
+    <span id="banner-err-text">连接已中断，正在自动重连…</span>
+    <button class="btn" id="btn-retry">立即重连</button>
+  </div>
+  <div class="banner info" id="banner-info"><span id="banner-info-text"></span></div>
+
+  <!-- 关键指标：一眼可见 -->
+  <div class="cards">
+    <div class="card">
+      <h3>CPU 使用率 <span class="muted" id="cpu-note"></span></h3>
+      <div class="big" id="cpu">-</div>
+      <div class="track"><div class="bar" id="cpu-bar"></div></div>
+      <div class="sub2" id="cpu-sub">-</div>
+    </div>
+    <div class="card">
+      <h3>内存 <span class="muted" id="mem-note"></span></h3>
+      <div class="big" id="mem">-</div>
+      <div class="track"><div class="bar" id="mem-bar"></div></div>
+      <div class="sub2" id="mem-sub">-</div>
+    </div>
+    <div class="card">
+      <h3>磁盘 /</h3>
+      <div class="big" id="disk">-</div>
+      <div class="track"><div class="bar" id="disk-bar"></div></div>
+      <div class="sub2" id="disk-sub">-</div>
+    </div>
+    <div class="card">
+      <h3>系统负载</h3>
+      <div class="big" id="loads">-</div>
+      <div class="track"><div class="bar" id="load-bar"></div></div>
+      <div class="sub2" id="load-sub">1 / 5 / 15 分钟</div>
+    </div>
+    <div class="card">
+      <h3>网络速率 <span class="muted">实时</span></h3>
+      <div class="big rate down" id="net-rx">-</div>
+      <div class="sub2"><span class="rate up" id="net-tx">-</span> 上行</div>
+      <div class="sub2" id="net-sub">累计 -</div>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="card">
+      <h3>CPU 各核 <span class="muted" id="cores-note"></span></h3>
+      <div class="cores" id="cores"></div>
+    </div>
+    <div class="card">
+      <h3>CPU / 网络趋势 <span class="muted">近 60 次采样</span></h3>
+      <canvas id="trend"></canvas>
+      <div class="sub2"><span style="color:var(--accent)">■</span> CPU %　<span style="color:#a8763f">■</span> 下行速率</div>
+    </div>
+  </div>
+
+  <div class="card wide">
+    <h3>进程 TOP（按 CPU 排序） <span class="muted" id="proc-note"></span></h3>
+    <table>
+      <thead><tr><th>PID</th><th>名称</th><th class="num">CPU %</th><th class="num">常驻内存</th></tr></thead>
+      <tbody id="proc-body"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card wide">
+    <h3>网卡明细</h3>
+    <table>
+      <thead><tr><th>网卡</th><th class="num">下行</th><th class="num">上行</th><th class="num">累计接收</th><th class="num">累计发送</th></tr></thead>
+      <tbody id="iface-body"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+    </table>
+  </div>
+
 <script>
-/* ---------- 工具 ---------- */
+/* ================= 工具 ================= */
 const $ = (id) => document.getElementById(id);
 
 function fmtSize(n) {
-  if (n == null) return '-';
-  if (n < 1024) return n + ' B';
-  if (n < 1048576) return (n/1024).toFixed(1) + ' KB';
-  if (n < 1073741824) return (n/1048576).toFixed(1) + ' MB';
-  if (n < 1099511627776) return (n/1073741824).toFixed(1) + ' GB';
-  return (n/1099511627776).toFixed(2) + ' TB';
+  if (n == null || isNaN(n)) return '-';
+  if (n < 1024) return n.toFixed(0) + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  if (n < 1099511627776) return (n / 1073741824).toFixed(1) + ' GB';
+  return (n / 1099511627776).toFixed(2) + ' TB';
 }
-
 function fmtRate(n) {
-  if (n == null) return '-';
+  if (n == null || isNaN(n)) return '-';
   return fmtSize(n) + '/s';
 }
-
-/** 设置百分比条 */
-function setBar(id, pct) {
-  $(id).style.width = Math.max(0, Math.min(100, pct || 0)) + '%';
-}
-
-/* ---------- 拉取并渲染统计数据（相对路径 → 走面板网关） ---------- */
-async function tick() {
-  try {
-    const d = await (await fetch('api/stats')).json();
-
-    // CPU
-    $('cpu').textContent = d.cpu_percent.toFixed(1) + '%';
-    setBar('cpu-bar', d.cpu_percent);
-
-    // 内存
-    $('mem').textContent = d.mem.percent.toFixed(1) + '%';
-    setBar('mem-bar', d.mem.percent);
-    $('mem-used').textContent = fmtSize(d.mem.used) + ' / ' + fmtSize(d.mem.total);
-    $('mem-avail').textContent = fmtSize(d.mem.available);
-
-    // 交换分区
-    $('swap').textContent = d.swap.total > 0 ? d.swap.percent.toFixed(1) + '%' : '未启用';
-    setBar('swap-bar', d.swap.percent);
-    $('swap-used').textContent = d.swap.total > 0 ? (fmtSize(d.swap.used) + ' / ' + fmtSize(d.swap.total)) : '-';
-
-    // 负载 / 时长 / 磁盘
-    $('loads').textContent = d.load[0].toFixed(2) + ' / ' + d.load[1].toFixed(2) + ' / ' + d.load[2].toFixed(2);
-    const up = Math.floor(d.uptime);
-    $('uptime').textContent = Math.floor(up/86400) + '天 ' + Math.floor(up%86400/3600) + '时 ' + Math.floor(up%3600/60) + '分';
-    $('disk-line').textContent = fmtSize(d.disk.used) + ' / ' + fmtSize(d.disk.total);
-    setBar('disk-bar', d.disk.percent);
-
-    // 进程表
-    const tb = $('proc-body');
-    tb.innerHTML = '';
-    (d.processes || []).forEach(p => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td class="mono" style="font-family:ui-monospace,monospace">${p.pid}</td>
-        <td>${esc(p.name)}</td>
-        <td class="num"><span class="bar-mini"><i style="width:${Math.min(100,p.cpu)}%"></i></span> ${p.cpu.toFixed(1)}%</td>
-        <td class="num">${fmtSize(p.mem)}</td>`;
-      tb.appendChild(tr);
-    });
-
-    // 网络
-    $('net-rx').textContent = fmtRate(d.network.rx_rate);
-    $('net-tx').textContent = fmtRate(d.network.tx_rate);
-    $('net-total').textContent = fmtSize(d.network.total_rx) + ' / ' + fmtSize(d.network.total_tx);
-
-    $('host').textContent = d.hostname || '-';
-  } catch { /* 插件被停止时静默处理 */ }
-}
-
 function esc(s) {
-  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return (d > 0 ? d + '天 ' : '') + h + '时 ' + m + '分';
 }
 
-/* 每 2 秒刷新一次 */
+/* ================= 平滑数值 =================
+   每次轮询只更新目标值，由 rAF 逐帧逼近，避免 21% → 47% 的硬跳。 */
+const tweens = new Map();
+function tweenNum(id, value, fmt, cls) {
+  let t = tweens.get(id);
+  if (!t) { t = { cur: value, target: value, fmt, cls: null }; tweens.set(id, t); }
+  t.target = value; t.fmt = fmt;
+  if (cls !== undefined && t.cls !== cls) {
+    t.cls = cls;
+    const el = $(id);
+    if (el) el.className = el.className.replace(/\s*val-(warn|danger)/g, '') + (cls ? ' ' + cls : '');
+  }
+}
+function tweenFrame() {
+  tweens.forEach((t, id) => {
+    if (t.cur == null) t.cur = t.target;
+    const delta = t.target - t.cur;
+    if (Math.abs(delta) < Math.abs(t.target) * 0.0015 + 0.008) t.cur = t.target;
+    else t.cur += delta * 0.2;
+    const el = $(id);
+    if (el) el.textContent = t.fmt(t.cur);
+  });
+  requestAnimationFrame(tweenFrame);
+}
+requestAnimationFrame(tweenFrame);
+
+/* 进度条：宽度交给 CSS 过渡，颜色按阈值切换 */
+function setBar(id, pct) {
+  const el = $(id);
+  if (!el) return;
+  const v = Math.max(0, Math.min(100, isFinite(pct) ? pct : 0));
+  el.style.width = v + '%';
+  el.className = el.className.replace(/\s*(warn|danger)/g, '') + (v >= 90 ? ' danger' : v >= 75 ? ' warn' : '');
+}
+function levelClass(pct, warnAt, dangerAt) {
+  if (!isFinite(pct)) return '';
+  return pct >= dangerAt ? 'val-danger' : pct >= warnAt ? 'val-warn' : '';
+}
+
+/* ================= 趋势图 ================= */
+const hist = { cpu: [], rx: [] };
+function pushHist(arr, v) { arr.push(isFinite(v) ? v : 0); if (arr.length > 60) arr.shift(); }
+
+function drawTrend() {
+  const cv = $('trend');
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 320, h = cv.clientHeight || 118;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  // 网格
+  ctx.strokeStyle = '#eae7df'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = Math.round(h * i / 4) + .5;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+  const plot = (arr, max, color) => {
+    if (arr.length < 2) return;
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = w * i / (arr.length - 1);
+      const y = h - 2 - (Math.min(v, max) / max) * (h - 4);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke();
+  };
+  const rxMax = Math.max(1, ...hist.rx);
+  plot(hist.rx, rxMax, '#a8763f');   // 网络先画，CPU 压在上层
+  plot(hist.cpu, 100, '#7d9b76');
+}
+
+/* ================= 渲染 ================= */
+const cpuCoresEl = $('cores');
+let coreNodes = [];
+
+function renderCores(list) {
+  if (!list || !list.length) { cpuCoresEl.innerHTML = '<div class="empty">未采集到各核数据</div>'; coreNodes = []; return; }
+  if (coreNodes.length !== list.length) {
+    cpuCoresEl.innerHTML = '';
+    coreNodes = list.map((c, i) => {
+      const box = document.createElement('div');
+      box.className = 'core';
+      box.innerHTML = '<div class="lbl"><span>#' + i + '</span><span class="pv">-</span></div>' +
+        '<div class="ctrack"><div class="cbar"></div></div>';
+      cpuCoresEl.appendChild(box);
+      return { pv: box.querySelector('.pv'), bar: box.querySelector('.cbar') };
+    });
+  }
+  list.forEach((c, i) => {
+    const n = coreNodes[i];
+    if (!n) return;
+    const pct = Math.max(0, Math.min(100, c.percent || 0));
+    n.pv.textContent = pct.toFixed(0) + '%';
+    n.bar.style.width = pct + '%';
+    n.bar.className = 'cbar' + (pct >= 90 ? ' danger' : pct >= 75 ? ' warn' : '');
+  });
+}
+
+function renderProcs(list) {
+  const tb = $('proc-body');
+  if (!list || !list.length) {
+    tb.innerHTML = '<tr><td colspan="4" class="empty">无进程数据（非 Linux 平台或权限不足）</td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map(p => {
+    const cpu = p.cpu || 0;
+    const cls = cpu >= 90 ? 'val-danger' : cpu >= 50 ? 'val-warn' : '';
+    return '<tr>' +
+      '<td class="num">' + (p.pid || 0) + '</td>' +
+      '<td class="pname" title="' + esc(p.name) + '">' + esc(p.name) + '</td>' +
+      '<td class="num ' + cls + '"><span class="bar-mini"><i style="width:' + Math.min(100, cpu) + '%"></i></span>' + cpu.toFixed(1) + '%</td>' +
+      '<td class="num">' + fmtSize(p.mem) + '</td>' +
+      '</tr>';
+  }).join('');
+}
+
+function renderIfaces(ifaces) {
+  const tb = $('iface-body');
+  const names = Object.keys(ifaces || {}).sort();
+  if (!names.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">无网卡数据</td></tr>'; return; }
+  tb.innerHTML = names.map(n => {
+    const v = ifaces[n] || {};
+    return '<tr>' +
+      '<td>' + esc(n) + '</td>' +
+      '<td class="num down">' + fmtRate(v.rx_rate) + '</td>' +
+      '<td class="num up">' + fmtRate(v.tx_rate) + '</td>' +
+      '<td class="num">' + fmtSize(v.rx) + '</td>' +
+      '<td class="num">' + fmtSize(v.tx) + '</td>' +
+      '</tr>';
+  }).join('');
+}
+
+/* ================= 状态与重连 =================
+   连续失败 2 次进入断线状态；自动按 2/4/8 秒退避重试，成功后恢复绿色在线。 */
+const state = { fail: 0, timer: null, backoff: 2000, alive: false };
+const statusDot = $('status-dot'), statusText = $('status-text');
+
+function setOnline(ok, msg) {
+  state.alive = ok;
+  statusDot.className = 'dot' + (ok ? ' live' : ' bad');
+  statusText.textContent = msg;
+  $('banner-err').className = 'banner err' + (ok ? '' : ' show');
+  $('btn-retry').disabled = ok;
+}
+
+function schedule(delay) {
+  clearTimeout(state.timer);
+  state.timer = setTimeout(tick, delay);
+}
+
+/* ================= 拉取并渲染（相对路径 → 走面板网关） ================= */
+async function tick() {
+  clearTimeout(state.timer);
+  if (document.hidden) return;   // 页面不可见时暂停，重新可见后由 visibilitychange 唤醒
+  try {
+    const resp = await fetch('api/stats', { cache: 'no-store' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    apply(await resp.json());
+    state.fail = 0; state.backoff = 2000;
+    setOnline(true, '实时');
+    schedule(2000);
+  } catch (e) {
+    state.fail++;
+    if (state.fail >= 2) {
+      setOnline(false, '连接中断');
+      $('banner-err-text').textContent =
+        '与插件的连接已中断（' + (e && e.message ? e.message : '网络错误') + '），正在自动重连…';
+      schedule(state.backoff);
+      state.backoff = Math.min(state.backoff * 2, 15000);
+    } else {
+      statusDot.className = 'dot warn';
+      statusText.textContent = '重试中…';
+      schedule(1000);
+    }
+  }
+}
+
+function apply(d) {
+  const cores = d.cores || (d.core_stats ? d.core_stats.length : 0);
+
+  // ---- CPU ----
+  const cpu = d.cpu_percent || 0;
+  tweenNum('cpu', cpu, v => v.toFixed(1) + '%', levelClass(cpu, 80, 95));
+  setBar('cpu-bar', cpu);
+  $('cpu-note').textContent = cores ? cores + ' 核' : '';
+  $('cpu-sub').textContent = d.cpu_quota > 0
+    ? 'cgroup 限额 ' + d.cpu_quota.toFixed(2) + ' 核'
+    : (cores ? '逻辑核心 ' + cores + ' 个' : '未采集到 CPU 数据');
+  $('cores-note').textContent = d.cpu_quota > 0 ? '（可用 ' + d.cpu_quota.toFixed(2) + ' 核）' : '';
+  renderCores(d.core_stats || []);
+
+  // ---- 内存 ----
+  const mem = d.mem || {};
+  tweenNum('mem', mem.percent || 0, v => v.toFixed(1) + '%', levelClass(mem.percent, 85, 95));
+  setBar('mem-bar', mem.percent);
+  $('mem-note').textContent = mem.cgroup ? '· cgroup 限额' : '';
+  $('mem-sub').textContent = fmtSize(mem.used) + ' / ' + fmtSize(mem.total) +
+    '（可用 ' + fmtSize(mem.available) + '）' +
+    (d.swap && d.swap.total > 0 ? ' · 交换 ' + (d.swap.percent || 0).toFixed(1) + '%' : ' · 无交换分区');
+
+  // ---- 磁盘 ----
+  const disk = d.disk || {};
+  if (disk.error) {
+    tweenNum('disk', 0, () => '—');
+    $('disk-bar').style.width = '0%';
+    $('disk-sub').textContent = disk.error;
+  } else {
+    tweenNum('disk', disk.percent || 0, v => v.toFixed(1) + '%', levelClass(disk.percent, 85, 90));
+    setBar('disk-bar', disk.percent);
+  }
+
+  // ---- 负载 ----
+  const load = d.load || [0, 0, 0];
+  $('loads').textContent = (load[0] || 0).toFixed(2) + ' / ' + (load[1] || 0).toFixed(2) + ' / ' + (load[2] || 0).toFixed(2);
+  const loadPct = cores ? Math.min(100, (load[0] || 0) / cores * 100) : 0;
+  setBar('load-bar', loadPct);
+  $('load-sub').textContent = '1 / 5 / 15 分钟' + (cores ? ' · 每核 ' + ((load[0] || 0) / cores).toFixed(2) : '');
+
+  // ---- 网络 ----
+  const net = d.network || {};
+  $('net-rx').textContent = fmtRate(net.rx_rate);
+  $('net-tx').textContent = fmtRate(net.tx_rate);
+  $('net-sub').textContent = '累计 ↓' + fmtSize(net.total_rx) + ' ↑' + fmtSize(net.total_tx);
+  renderIfaces(net.interfaces);
+
+  // ---- 进程 / 各核 / 趋势 ----
+  renderProcs(d.processes || []);
+  $('proc-note').textContent = d.processes && d.processes.length ? '前 ' + d.processes.length + ' 名' : '';
+  pushHist(hist.cpu, cpu);
+  pushHist(hist.rx, net.rx_rate || 0);
+  drawTrend();
+
+  // ---- 顶栏信息 ----
+  $('host').textContent = d.hostname || '-';
+  $('meta-cores').textContent = cores ? cores + ' 核' : '';
+  $('meta-uptime').textContent = '运行时长 ' + fmtDuration(d.uptime);
+  $('meta-time').textContent = '最近更新 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+  // ---- 环境提示（容器 / 平台缺失指标） ----
+  const notes = [];
+  if (d.container) notes.push('容器环境：内存与 CPU 配额已按 cgroup 限额校正，负载与运行时长仍为主机口径。');
+  if (d.degraded && d.degraded.length) notes.push('当前平台部分指标不可用：' + d.degraded.join('；'));
+  const info = $('banner-info');
+  if (notes.length) { $('banner-info-text').textContent = 'ⓘ ' + notes.join(' '); info.className = 'banner info show'; }
+  else info.className = 'banner info';
+}
+
+/* ================= 事件 ================= */
+$('btn-retry').addEventListener('click', () => {
+  state.fail = 0; state.backoff = 2000;
+  clearTimeout(state.timer);
+  statusText.textContent = '连接中…';
+  tick();
+});
+$('btn-refresh').addEventListener('click', () => {
+  clearTimeout(state.timer);
+  tick();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { clearTimeout(state.timer); tick(); }
+});
+window.addEventListener('resize', drawTrend);
+
+/* 每 2 秒刷新一次（后端每秒采样，快照读取无阻塞） */
+setOnline(false, '连接中…');
+$('banner-err').className = 'banner err';   // 首次加载不显示断线横幅
 tick();
-setInterval(tick, 2000);
 </script>
 </body>
 </html>

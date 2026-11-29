@@ -80,10 +80,10 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 // handleInfo 返回核心注入的环境变量（证明插件与核心通过环境变量通信）。
 func handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{
-		"plugin_port":        os.Getenv("PLUGIN_PORT"),
-		"plugin_bind":        os.Getenv("PLUGIN_BIND"),
-		"plugin_name":        os.Getenv("PLUGIN_NAME"),
-		"panel_home":         os.Getenv("PANEL_HOME"),
+		"plugin_port":       os.Getenv("PLUGIN_PORT"),
+		"plugin_bind":       os.Getenv("PLUGIN_BIND"),
+		"plugin_name":       os.Getenv("PLUGIN_NAME"),
+		"panel_home":        os.Getenv("PANEL_HOME"),
 		"iotapanel_version": os.Getenv("IOTAPANEL_VERSION"),
 	})
 }

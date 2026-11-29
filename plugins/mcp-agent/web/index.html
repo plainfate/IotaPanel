@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MCP Agent · IotaPanel</title>
 <style>
-:root{--bg:#f6f4ef;--card:#ffffff;--text:#33393f;--muted:#7e8a94;--accent:#5e7f58;--ok:#5e7f58;--err:#c46a5a;--border:#e4e0d6}
+:root{--bg:#f6f4ef;--card:#ffffff;--text:#33393f;--muted:#7e8a94;--accent:#5e7f58;--ok:#5e7f58;--warn:#b3832a;--err:#c46a5a;--border:#e4e0d6}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;padding:24px;min-height:100vh}
 .wrap{max-width:680px;margin:0 auto}
@@ -11,59 +11,209 @@ body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft
 .band .sub{font-size:13px;color:rgba(255,255,255,.85);margin-top:4px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 20px;margin-bottom:14px}
 .t{color:var(--muted);font-size:13px;margin-bottom:6px}
+.hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6}
 code{background:#f6f4ef;padding:2px 6px;border-radius:4px;color:var(--accent);word-break:break-all;font-size:13px}
-.tog{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);font-size:14px}
-.tog:last-child{border-bottom:none}
+.tok{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tok code{flex:1;min-width:220px;font-family:ui-monospace,Consolas,monospace}
+pre{background:#f6f4ef;border:1px solid var(--border);border-radius:6px;padding:10px 12px;font-size:12px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--text)}
+button{background:var(--accent);color:#fff;border:none;border-radius:6px;padding:9px 18px;font-size:14px;cursor:pointer;margin-top:12px}
+button:hover{opacity:.9}
+button:disabled{opacity:.55;cursor:not-allowed}
+button.ghost{background:#fff;color:var(--accent);border:1px solid var(--accent);padding:6px 12px;font-size:12px;margin-top:0}
+.tog{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--border);font-size:14px}
+.tog:last-of-type{border-bottom:none}
 .tog .d{font-size:12px;color:var(--muted);margin-top:2px}
+.tog .state{font-size:12px;font-weight:600;margin-left:8px}
+.state.on{color:var(--ok)}.state.off{color:var(--muted)}
+.sw{display:flex;align-items:center;flex-shrink:0}
 input[type=checkbox]{width:38px;height:20px;appearance:none;background:#e4e0d6;border-radius:10px;position:relative;cursor:pointer;transition:.2s;flex-shrink:0}
 input[type=checkbox]:checked{background:var(--accent)}
 input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;background:#fff;border-radius:50%;transition:.2s}
 input[type=checkbox]:checked::after{left:20px}
-button{background:var(--accent);color:#fff;border:none;border-radius:6px;padding:9px 20px;font-size:14px;cursor:pointer;margin-top:12px}
-button:hover{opacity:.9}
+input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 #msg{margin-top:10px;font-size:13px;min-height:16px}
 #msg.ok{color:var(--ok)}#msg.err{color:var(--err)}
+#dirty{font-size:12px;color:var(--warn);margin-top:10px;min-height:16px}
+.danger{border-color:#d9b45a;background:#faf3e3}
+.danger .t{color:#a07d2a}
 </style></head>
 <body>
 <div class="wrap">
   <div class="band"><h1>🤖 MCP Agent</h1><div class="sub">AI 客户端经 MCP 协议读取 / 控制面板（Bearer 令牌认证）</div></div>
+
   <div class="card">
-    <div class="t">连接地址：</div><code>/p/mcp-agent/mcp</code>
-    <div class="t" style="margin-top:10px">访问令牌：</div><code>__TOKEN__</code>
+    <div class="t">连接地址（HTTP POST，JSON-RPC 2.0）</div>
+    <div class="tok"><code id="endpoint">/p/mcp-agent/mcp</code><button class="ghost" onclick="copyText(document.getElementById('endpoint').textContent,'连接地址')">复制</button></div>
+    <div class="t" style="margin-top:14px">访问令牌</div>
+    <div class="tok"><code id="token">__TOKEN__</code><button class="ghost" onclick="copyText(tokenValue(),'访问令牌')">复制</button></div>
+    <div class="hint">令牌保存在插件目录的 <code>token</code> 文件（0600），插件日志里不再打印令牌值，只显示文件路径。如需轮换，删除该文件后重启插件。</div>
   </div>
+
   <div class="card">
+    <div class="t">客户端配置示例（可直接粘贴到 mcpServers 配置里）</div>
+    <pre id="example"></pre>
+    <button class="ghost" onclick="copyText(document.getElementById('example').textContent,'配置示例')">复制配置示例</button>
+    <div class="hint">把 <code>url</code> 换成实际地址（经由面板访问即可）；HTTPS 网关开启后请使用 <code>https://</code>。</div>
+  </div>
+
+  <div class="card" id="switches">
     <div class="t">工具开关（保存后重启插件生效）</div>
-    <div class="tog"><div>只读工具<div class="d">get_status / list_plugins / get_logs / get_metrics</div></div><input type="checkbox" id="enable_read"></div>
-    <div class="tog"><div>写操作<div class="d">plugin_action：启动/停止/重启/保活插件</div></div><input type="checkbox" id="enable_write"></div>
-    <div class="tog"><div>命令执行（高危）<div class="d">run_command：AI 可直接执行 shell，默认关闭</div></div><input type="checkbox" id="allow_shell"></div>
-    <button onclick="save()">保存并重启</button>
-    <div id="msg"></div>
+    <div class="tog">
+      <div>只读工具<span class="state" id="s-read"></span><div class="d">get_status / list_plugins / get_logs / get_metrics</div></div>
+      <div class="sw"><input type="checkbox" id="enable_read"></div>
+    </div>
+    <div class="tog">
+      <div>写操作<span class="state" id="s-write"></span><div class="d">plugin_action：启动/停止/重启/保持插件存活</div></div>
+      <div class="sw"><input type="checkbox" id="enable_write"></div>
+    </div>
+    <div class="tog" style="border-bottom:none">
+      <div>命令执行<span class="state" id="s-shell"></span><div class="d">run_command：AI 可直接在服务器上执行 shell 命令（默认关闭）</div></div>
+      <div class="sw"><input type="checkbox" id="allow_shell"></div>
+    </div>
+    <div class="danger card" id="shell-warn" style="margin:12px 0 0;display:none">
+      <div class="t">⚠️ 高危开关已开启</div>
+      <div class="hint">run_command 允许任何持有令牌的客户端以插件进程权限执行任意命令（30 秒超时、输出截断 1MB）。仅在你明确需要远程排障时打开。</div>
+    </div>
+    <button onclick="save()" id="save-btn">保存并重启</button>
+    <button onclick="load()" id="reload-btn" style="background:#fff;color:var(--accent);border:1px solid var(--accent)">放弃修改 / 重新读取</button>
+    <div id="dirty"></div>
+    <div id="msg" role="status" aria-live="polite"></div>
   </div>
 </div>
 <script>
-const TOK='__TOKEN__';
-const H={'Authorization':'Bearer '+TOK};
-async function load(){try{
-  const c=await(await fetch('api/config',{headers:H})).json();
-  document.getElementById('enable_read').checked=!!c.enable_read;
-  document.getElementById('enable_write').checked=!!c.enable_write;
-  document.getElementById('allow_shell').checked=!!c.allow_shell;
-}catch(e){msg('加载配置失败: '+e,false)}}
-function msg(t,ok){const el=document.getElementById('msg');el.textContent=t;el.className=ok?'ok':'err'}
-for (const id of ['enable_read','enable_write','allow_shell']) {
-  document.getElementById(id).addEventListener('change', save);
+// 令牌只从文本节点读取：脚本里没有任何硬编码的令牌，
+// 因此令牌内容（哪怕是手工填写的怪字符）无法影响脚本解析。
+function tokenValue(){ return document.getElementById('token').textContent.trim(); }
+const H = () => ({ 'Authorization': 'Bearer ' + tokenValue() });
+let dirty = false;
+// 保存时要把未在本页编辑的字段原样带回：后端按整份配置覆盖写盘，
+// 只提交开关会把 panel_addr/admin_user 清空，写操作随即失效。
+let loadedConfig = {};
+
+function msg(t, ok){ const el = document.getElementById('msg'); el.textContent = t; el.className = ok ? 'ok' : 'err'; }
+function setDirty(v){ dirty = v; document.getElementById('dirty').textContent = v ? '● 有未保存的更改' : ''; }
+
+// copyText 优先用 Clipboard API；面板可能以 http 访问，此时回退到临时 textarea
+async function copyText(text, what){
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta);
+    }
+    msg('✓ 已复制' + what, true);
+  } catch (e) { msg('复制失败，请手动选中文本复制：' + e.message, false); }
 }
-async function save(){try{
-  const c=await(await fetch('api/config',{headers:H})).json();
-  const body={panel_addr:c.panel_addr||'127.0.0.1:8787',admin_user:c.admin_user||'',admin_password:'',
-    enable_read:document.getElementById('enable_read').checked,
-    enable_write:document.getElementById('enable_write').checked,
-    allow_shell:document.getElementById('allow_shell').checked};
-  const r=await fetch('api/config',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},H),body:JSON.stringify(body)});
-  const d=await r.json();if(!r.ok)throw new Error(d.error||'保存失败');
-  msg('已保存，正在重启插件…',true);
-  setTimeout(async()=>{try{await fetch('/api/plugins/mcp-agent/restart',{method:'POST'});msg('已重启，新开关生效。',true)}catch(e){msg('已保存，请到插件详情手动重启',false)}},300);
-}catch(e){msg(e.message,false)}}
+
+function syncToggles(c){
+  document.getElementById('enable_read').checked = !!c.enable_read;
+  document.getElementById('enable_write').checked = !!c.enable_write;
+  document.getElementById('allow_shell').checked = !!c.allow_shell;
+  renderState();
+}
+
+// 开关状态用文字再强调一遍：只靠滑块颜色，运维容易误判当前是否放开了写权限
+function renderState(){
+  for (const [id, el] of [['enable_read','s-read'], ['enable_write','s-write'], ['allow_shell','s-shell']]) {
+    const on = document.getElementById(id).checked;
+    const s = document.getElementById(el);
+    s.textContent = on ? '已开启' : '已关闭';
+    s.className = 'state ' + (on ? 'on' : 'off');
+  }
+  document.getElementById('shell-warn').style.display = document.getElementById('allow_shell').checked ? '' : 'none';
+}
+
+function renderExample(){
+  const url = location.origin + '/p/mcp-agent/mcp';
+  document.getElementById('endpoint').textContent = url;
+  // 用 textContent 写入：令牌/地址不会被当作 HTML 解析
+  document.getElementById('example').textContent = JSON.stringify({
+    mcpServers: {
+      iotapanel: {
+        type: 'http',
+        url: url,
+        headers: { Authorization: 'Bearer ' + tokenValue() }
+      }
+    }
+  }, null, 2);
+}
+
+async function load(){
+  renderExample();
+  try {
+    const r = await fetch('api/config', { headers: H() });
+    const c = await r.json();
+    if (!r.ok) throw new Error(c.error || ('HTTP ' + r.status));
+    syncToggles(c);
+    loadedConfig = c;
+    setDirty(false);
+    return c;
+  } catch (e) { msg('加载配置失败：' + e.message + '（令牌不匹配时请重启插件查看新令牌）', false); return null; }
+}
+
+for (const id of ['enable_read', 'enable_write', 'allow_shell']) {
+  document.getElementById(id).addEventListener('change', ev => {
+    // 打开命令执行必须二次确认，误触一下就等于把 root 权限交给 AI 客户端
+    if (id === 'allow_shell' && ev.target.checked) {
+      if (!confirm('开启 run_command 后，任何持有令牌的客户端都能在服务器上执行任意命令。\n\n确认开启？')) {
+        ev.target.checked = false;
+        renderState();
+        return;
+      }
+    }
+    renderState();
+    setDirty(true);
+  });
+}
+
+async function save(){
+  // 先读回当前配置，保留本页没有编辑的字段（panel_addr/admin_user/admin_password）
+  const cur = loadedConfig || {};
+  const body = {
+    panel_addr: cur.panel_addr || '127.0.0.1:8787',
+    admin_user: cur.admin_user || '',
+    admin_password: '', // 空串 = 保持原密码（后端语义）
+    enable_read: document.getElementById('enable_read').checked,
+    enable_write: document.getElementById('enable_write').checked,
+    allow_shell: document.getElementById('allow_shell').checked,
+  };
+  const btn = document.getElementById('save-btn');
+  btn.disabled = true; const old = btn.textContent; btn.textContent = '保存中…';
+  try {
+    const r = await fetch('api/config', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, H()),
+      body: JSON.stringify(body)
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    setDirty(false);
+    msg('✓ 开关已保存，正在重启插件…', true);
+
+    try {
+      const rr = await fetch('/api/plugins/mcp-agent/restart', { method: 'POST' });
+      if (!rr.ok) throw new Error('HTTP ' + rr.status);
+    } catch (e) {
+      msg('✓ 开关已保存，但自动重启失败：' + e.message + '（请到插件详情手动重启）', false);
+      return;
+    }
+    // 重启后回读一次，确认开关真的生效，而不是只相信「保存成功」
+    await new Promise(r => setTimeout(r, 1200));
+    const back = await load();
+    if (back) {
+      msg('✓ 已重启并生效：只读 ' + onOff('enable_read') + '，写操作 ' + onOff('enable_write') + '，命令执行 ' + onOff('allow_shell'), true);
+    }
+  } catch (e) {
+    msg('✗ 保存失败：' + e.message, false);
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+function onOff(id){ return document.getElementById(id).checked ? '已开启' : '已关闭'; }
+
 load();
 </script>
 </body></html>
