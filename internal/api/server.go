@@ -20,17 +20,21 @@ package api
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
-	"path/filepath"
 	"net/url"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"iotapanel/internal/auth"
@@ -45,27 +49,93 @@ type ctxKey int
 
 const sessionKey ctxKey = 0
 
+// setupCookieName 是「初始化向导通行证」cookie：用向导令牌经 HMAC 派生，
+// 故 cookie 内不含明文令牌，且换一次 JWT_SECRET 即全部失效。
+const setupCookieName = "mp_setup"
+
+// setupCookieTTL 向导通行证有效期（初始化全程足够）。
+const setupCookieTTL = 2 * time.Hour
+
 type Server struct {
-	cfg   *config.Config
-	db    *db.DB
-	mgr   *plugins.Manager
-	gw    *gateway.Gateway
-	prog  *setupProgress
-	guard *loginGuard // 登录失败锁定
-	start time.Time
-	log   *slog.Logger
+	cfg      *config.Config
+	db       *db.DB
+	mgr      *plugins.Manager
+	gw       *gateway.Gateway
+	prog     *setupProgress
+	guard    *loginGuard // 登录失败锁定
+	setupGrd *loginGuard // 向导令牌校验失败锁定
+	setupMu  sync.Mutex  // 保护 setupToken 的并发读写（初始化完成时作废）
+	setupTok string      // 当前向导令牌（初始化完成后置空）
+	start    time.Time
+	log      *slog.Logger
+
+	// 设置页可改的两项放在自己这里加锁保护：
+	// cfg 是指向启动配置的共享指针，直接在请求线程里改它，就与其它请求线程的读取
+	// 构成数据竞争（go test -race 会抓到，线上表现为偶发读到半个值）。
+	settingsMu sync.RWMutex
+	idle       time.Duration
+	listenAddr string
 }
 
 func NewServer(cfg *config.Config, database *db.DB, mgr *plugins.Manager, logger *slog.Logger) *Server {
 	return &Server{
-		cfg:   cfg,
-		db:    database,
-		mgr:   mgr,
-		gw:    gateway.New(mgr, cfg.TrustProxy),
-		prog:  &setupProgress{},
-		guard: &loginGuard{fails: map[string]int{}, until: map[string]time.Time{}},
-		start: time.Now(),
-		log:   logger,
+		cfg:        cfg,
+		db:         database,
+		mgr:        mgr,
+		gw:         gateway.New(mgr, cfg.TrustProxy, logger),
+		prog:       &setupProgress{},
+		guard:      newLoginGuard(),
+		setupGrd:   newLoginGuard(),
+		setupTok:   cfg.SetupToken,
+		start:      time.Now(),
+		log:        logger,
+		idle:       cfg.IdleTimeout,
+		listenAddr: cfg.ListenAddr,
+	}
+}
+
+// IdleTimeout 返回当前空闲退出时间（设置页可改，立即生效）。
+func (s *Server) IdleTimeout() time.Duration {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.idle
+}
+
+// setIdleTimeout 记录新的空闲退出时间（持久化由调用方负责）。
+func (s *Server) setIdleTimeout(d time.Duration) {
+	s.settingsMu.Lock()
+	s.idle = d
+	s.settingsMu.Unlock()
+}
+
+// ListenAddr 返回当前监听地址（设置页可改，重启后生效）。
+func (s *Server) ListenAddr() string {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.listenAddr
+}
+
+// setListenAddr 记录新的监听地址（持久化由调用方负责）。
+func (s *Server) setListenAddr(addr string) {
+	s.settingsMu.Lock()
+	s.listenAddr = addr
+	s.settingsMu.Unlock()
+}
+
+// currentSetupToken 读取当前向导令牌（初始化完成后为空）。
+func (s *Server) currentSetupToken() string {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	return s.setupTok
+}
+
+// clearSetupToken 在初始化完成后作废向导令牌（内存与 .env 同步清空）。
+func (s *Server) clearSetupToken() {
+	s.setupMu.Lock()
+	s.setupTok = ""
+	s.setupMu.Unlock()
+	if err := config.InvalidateSetupToken(s.cfg.Home); err != nil {
+		s.log.Warn("清理初始化令牌失败（面板已初始化，该令牌不再生效）", "err", err)
 	}
 }
 
@@ -83,9 +153,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/account/sessions/revoke-all", s.auth(s.handleSessionsRevokeAll))
 	mux.HandleFunc("GET /api/security", s.auth(s.handleSecurityGet))
 	mux.HandleFunc("PUT /api/security", s.auth(s.handleSecurityPut))
+	// 初始化向导：state 与 verify 公开（前者只报是否已初始化，后者仅校验令牌），
+	// 其余一律须持有向导通行证 cookie（见 setupAuth），杜绝“抢先建号夺权”。
 	mux.HandleFunc("GET /api/setup/state", s.handleSetupState)
-	mux.HandleFunc("POST /api/setup/start", s.handleSetupStart)
-	mux.HandleFunc("GET /api/setup/status", s.handleSetupStatus)
+	mux.HandleFunc("POST /api/setup/verify", s.handleSetupVerify)
+	mux.HandleFunc("POST /api/setup/start", s.setupAuth(s.handleSetupStart))
+	mux.HandleFunc("GET /api/setup/status", s.setupAuth(s.handleSetupStatus))
 	mux.HandleFunc("GET /api/plugins", s.auth(s.handlePluginsList))
 	mux.HandleFunc("POST /api/plugins/{name}/start", s.auth(s.handlePluginStart))
 	mux.HandleFunc("POST /api/plugins/{name}/stop", s.auth(s.handlePluginStop))
@@ -107,22 +180,34 @@ func (s *Server) Handler() http.Handler {
 	return s.logRequests(s.securityHeaders(s.csrfCheck(mux)))
 }
 
+// noAuthPlugins 允许「免面板登录」的插件白名单（按插件目录名）。
+//
+// 只看 manifest 的 auth: none 是不够的：任何第三方插件只要声明 auth: none、
+// 再把自己的菜单路径写成 mcp，就能从一个「要登录的面板插件」变成「无需登录的公网端点」。
+// 这个白名单把这类能力收回到官方插件，且只对 HTTP POST（MCP Streamable HTTP）开放。
+var noAuthPlugins = map[string]bool{
+	"mcp-agent": true,
+}
+
 // handlePluginGateway 插件网关入口：默认需面板登录；
-// 插件 manifest 声明 auth: none 且路径为 /mcp 时免面板登录（由插件自身 Bearer 令牌鉴权，
-// 供 MCP 客户端直连；页面/其它路径仍走面板登录）。
+// 白名单插件声明 auth: none 且请求为 POST /p/<name>/mcp 时免面板登录
+// （由插件自身 Bearer 令牌鉴权，供 MCP 客户端直连；页面与其它路径仍走面板登录）。
 func (s *Server) handlePluginGateway(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/p/")
 	name, pluginPath, _ := strings.Cut(rest, "/")
 	// 注意：strings.Cut 返回分隔符之后的部分（无前导斜杠），故比较 "mcp"
-	if name != "" && pluginPath == "mcp" && s.pluginNoAuth(name) {
+	if name != "" && pluginPath == "mcp" && r.Method == http.MethodPost && s.pluginNoAuth(name) {
 		s.gw.ServeHTTP(w, r)
 		return
 	}
 	s.auth(http.HandlerFunc(s.gw.ServeHTTP))(w, r)
 }
 
-// pluginNoAuth 读取插件 manifest 判断是否声明 auth: none。
+// pluginNoAuth 判断是否为白名单内、且声明了 auth: none 的插件。
 func (s *Server) pluginNoAuth(name string) bool {
+	if !noAuthPlugins[name] {
+		return false
+	}
 	mf, err := plugins.LoadManifest(filepath.Join(s.cfg.Home, "plugins", name))
 	return err == nil && mf.Auth == "none"
 }
@@ -148,10 +233,23 @@ func (s *Server) csrfCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+			// 第一道：有 Origin 头就必须同源（覆盖现代浏览器的表单与 fetch 提交）
 			origin := r.Header.Get("Origin")
 			if origin != "" && !sameOrigin(origin, r, s.cfg.TrustProxy) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "跨站请求被拒绝"})
 				return
+			}
+			// 第二道：Origin 缺失时看 Sec-Fetch-Site 兜底。
+			// 旧逻辑「没有 Origin 就一律放行」，恰好漏掉浏览器不发 Origin 的跨站提交形态；
+			// 现代浏览器对同源请求会带 same-origin（地址栏直接跳转是 none），
+			// 跨站则是 cross-site / same-site。不带该头的非浏览器客户端（curl、MCP、插件互调）照旧放行。
+			if origin == "" {
+				switch site := r.Header.Get("Sec-Fetch-Site"); site {
+				case "", "same-origin", "none":
+				default:
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "跨站请求被拒绝"})
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -177,26 +275,56 @@ func sameOrigin(origin string, r *http.Request, trustProxy bool) bool {
 
 // ---------- 中间件 ----------
 
+// sessionErr 描述会话解析失败的原因（用于给出更准确的提示）。
+type sessionErr int
+
+const (
+	sessOK sessionErr = iota
+	sessNoCookie
+	sessInvalid
+	sessRevoked
+)
+
+// parseSession 解析请求携带的会话令牌，并回查数据库确认未被吊销。
+//
+// auth 中间件与 loggedIn 共用这一份实现：早先两处各写一遍，
+// 任何一处漏掉「数据库吊销校验」，就会出现 / 与 /login 互相 302 的死循环
+// （改密或强制下线后，签名仍然有效的 cookie 会被一边判活、一边判死）。
+func (s *Server) parseSession(r *http.Request) (*auth.Session, sessionErr) {
+	c, err := r.Cookie(auth.CookieName)
+	if err != nil || c.Value == "" {
+		return nil, sessNoCookie
+	}
+	sess, ok := auth.ParseToken(c.Value, []byte(s.cfg.JWTSecret))
+	if !ok {
+		return nil, sessInvalid
+	}
+	rec, found := s.db.GetSessionByTokenHash(sha256Hex(c.Value))
+	if !found {
+		return nil, sessRevoked
+	}
+	if rec.Revoked {
+		return nil, sessRevoked
+	}
+	// 以数据库会话记录的用户名为准（支持修改用户名后会话仍有效）
+	sess.Username = rec.Username
+	return sess, sessOK
+}
+
 func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(auth.CookieName)
-		if err != nil {
+		sess, why := s.parseSession(r)
+		switch why {
+		case sessNoCookie:
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
 			return
-		}
-		sess, ok := auth.ParseToken(c.Value, []byte(s.cfg.JWTSecret))
-		if !ok {
+		case sessInvalid:
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话无效或已过期"})
 			return
-		}
-		// 会话持久化校验：令牌必须在 sessions 表中且未被强制下线
-		rec, found, err := s.db.GetSessionByTokenHash(sha256Hex(c.Value))
-		if err != nil || !found || rec.Revoked {
+		case sessRevoked:
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "会话已失效（可能已被强制下线）"})
 			return
 		}
-		// 以数据库会话记录的用户名为准（支持修改用户名后会话仍有效）
-		sess.Username = rec.Username
 		h(w, r.WithContext(context.WithValue(r.Context(), sessionKey, sess)))
 	}
 }
@@ -209,26 +337,13 @@ func sessionFrom(r *http.Request) *auth.Session {
 	return nil
 }
 
+// loggedIn 判断请求是否携带可用的登录态（页面路由用，不输出错误体）。
 func (s *Server) loggedIn(r *http.Request) bool {
-	c, err := r.Cookie(auth.CookieName)
-	if err != nil {
-		return false
-	}
-	sess, ok := auth.ParseToken(c.Value, []byte(s.cfg.JWTSecret))
-	if !ok {
-		return false
-	}
-	// 与鉴权中间件一致：令牌必须存在于数据库且未被吊销
-	// （否则改密/强制下线后，已失效但签名仍有效的 cookie 会让 /login 与 / 互相 302 死循环）
-	rec, found, err := s.db.GetSessionByTokenHash(sha256Hex(c.Value))
-	if err != nil || !found || rec.Revoked {
-		return false
-	}
-	_ = sess
-	return true
+	_, why := s.parseSession(r)
+	return why == sessOK
 }
 
-// logRequests 访问日志中间件：记录方法、路径、状态码与耗时。
+// logRequests 访问日志中间件：记录方法、路径、状态码、来源 IP 与耗时。
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
@@ -238,6 +353,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", sw.status,
+			"remote", clientIP(r),
 			"ms", time.Since(start).Milliseconds(),
 		)
 	})
@@ -247,27 +363,109 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 type statusWriter struct {
 	http.ResponseWriter
 	status int
+	wrote  bool
 }
 
 // WriteHeader 记录状态码并透传给下层。
+// 加 wrote 守卫：处理器重复调用 WriteHeader（或先 Write 再 WriteHeader）时，
+// 只有第一次生效，日志里记的也就是真正回给客户端的状态码。
 func (sw *statusWriter) WriteHeader(code int) {
+	if sw.wrote {
+		return
+	}
+	sw.wrote = true
 	sw.status = code
 	sw.ResponseWriter.WriteHeader(code)
 }
 
+// Write 透传响应体（同时标记已写入，避免后续 WriteHeader 覆盖状态码）。
+func (sw *statusWriter) Write(b []byte) (int, error) {
+	sw.wrote = true
+	return sw.ResponseWriter.Write(b)
+}
+
 // Hijack 支持 WebSocket 升级（终端等插件需要）。
+// 升级成功后协议已切换，WriteHeader 不会再被调用，这里把状态码记成 101，
+// 否则访问日志里所有 WS 会话都会显示 200，排障时看不出「这是长连接」。
 func (sw *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	h, ok := sw.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, errors.New("hijack not supported")
 	}
-	return h.Hijack()
+	conn, rw, err := h.Hijack()
+	if err == nil && !sw.wrote {
+		sw.wrote, sw.status = true, http.StatusSwitchingProtocols
+	}
+	return conn, rw, err
 }
 
 // Flush 透传流式刷新（插件走网关的 SSE/长轮询响应需要）。
 func (sw *statusWriter) Flush() {
 	if f, ok := sw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
+	}
+}
+
+// ---------- 初始化向导鉴权 ----------
+
+// setupTokenActive 返回当前是否有可用的向导令牌（已初始化则一律视为无效）。
+func (s *Server) setupTokenActive() bool {
+	if s.currentSetupToken() == "" {
+		return false
+	}
+	if configured, err := s.db.HasAdmin(); err == nil && configured {
+		return false
+	}
+	return true
+}
+
+// setupCookieValue 由向导令牌派生通行证值（HMAC，Cookie 内不含明文令牌）。
+func (s *Server) setupCookieValue() string {
+	tok := s.currentSetupToken()
+	mac := hmac.New(func() hash.Hash { return sha256.New() }, []byte(s.cfg.JWTSecret))
+	mac.Write([]byte("iotapanel-setup:" + tok))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// setupCookieValid 校验请求携带的向导通行证是否有效。
+func (s *Server) setupCookieValid(r *http.Request) bool {
+	if !s.setupTokenActive() {
+		return false
+	}
+	c, err := r.Cookie(setupCookieName)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	want := s.setupCookieValue()
+	return len(c.Value) == len(want) &&
+		subtle.ConstantTimeCompare([]byte(c.Value), []byte(want)) == 1
+}
+
+// setupAuth 保护仅在初始化阶段开放的接口：
+// 面板已初始化 → 一律拒绝；未初始化 → 必须持有有效向导通行证。
+func (s *Server) setupAuth(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		configured, err := s.db.HasAdmin()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取初始化状态失败"})
+			return
+		}
+		if configured {
+			// 唯一的例外：初始化刚刚开始（已建号、正在装插件）或刚结束时，
+			// 进度查询必须继续可用——否则前端进度条会卡死在「正在安装…」。
+			// 这里只放行 /api/setup/status，且返回体里只有进度计数与插件名，没有凭据。
+			if r.URL.Path == "/api/setup/status" && s.prog.active() {
+				h(w, r)
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板已初始化"})
+			return
+		}
+		if !s.setupCookieValid(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "需要初始化令牌"})
+			return
+		}
+		h(w, r)
 	}
 }
 
@@ -294,6 +492,10 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, name string) 
 		return
 	}
 	w.Header().Set("Content-Type", mimeType(name))
+	if strings.HasSuffix(name, ".html") {
+		// 页面上有版本号、用户名、插件列表等即时信息；缓存住会让人以为「改了配置没生效」
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.Write(data)
 }
 

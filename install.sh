@@ -28,6 +28,7 @@ INSTALL_DIR="/data/panel"
 PORT="8787"
 USE_SYSTEMD=1
 DOWNLOAD_URL=""
+SHA256_WANTED=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
@@ -35,13 +36,14 @@ usage() {
 IotaPanel 一键安装脚本
 
 用法:
-  bash install.sh -d /data/panel [--port 8787] [--no-systemd] [--url URL]
+  bash install.sh -d /data/panel [--port 8787] [--no-systemd] [--url URL] [--sha256 HASH]
 
 选项:
   -d, --dir DIR     安装目录（默认 /data/panel，可任意分区）
   -p, --port PORT   面板监听端口（默认 8787）
   -n, --no-systemd  不注册 systemd 服务（手动启动）
       --url URL     手动指定二进制/发布包下载地址（可选）
+      --sha256 HASH 指定下载物的 SHA256（单文件下载时强烈建议提供）
   -h, --help        显示帮助
 EOF
 }
@@ -53,6 +55,7 @@ while [ $# -gt 0 ]; do
     -p|--port)  PORT="$2"; shift 2 ;;
     -n|--no-systemd) USE_SYSTEMD=0; shift ;;
     --url)      DOWNLOAD_URL="$2"; shift 2 ;;
+    --sha256)   SHA256_WANTED="$2"; shift 2 ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "未知参数: $1"; usage; exit 1 ;;
   esac
@@ -74,6 +77,9 @@ esac
 
 echo "==> 安装目录: $INSTALL_DIR （架构: linux/$ARCH）"
 mkdir -p "$INSTALL_DIR"/{bin,etc,data,logs/plugins,plugins}
+# 敏感目录收紧权限：etc 存 .env（含 JWT_SECRET 与会话签名密钥），
+# data 存用户与会话记录，logs 存运行日志。均只允许属主访问。
+chmod 700 "$INSTALL_DIR/etc" "$INSTALL_DIR/data" "$INSTALL_DIR/logs" 2>/dev/null || true
 
 # ---------- 部署核心二进制 ----------
 BIN_SRC=""
@@ -107,7 +113,29 @@ if [ -n "$DOWNLOAD_URL" ]; then
     *)
       # 单二进制形式：--url https://.../panel-linux-arm64
       echo "==> 下载核心二进制: $DOWNLOAD_URL"
-      curl -fsSL -o "$INSTALL_DIR/bin/panel" "$DOWNLOAD_URL"
+      TMP_BIN="$(mktemp)"
+      curl -fsSL -o "$TMP_BIN" "$DOWNLOAD_URL"
+      # 下载物随后会以 root 身份执行，完整性必须校验。
+      # 优先用 --sha256 指定值；其次尝试同目录的 .sha256 文件；
+      # 两者都没有就明确告警（而不是像旧版那样静默装一个来源不明的二进制）。
+      WANT="$SHA256_WANTED"
+      if [ -z "$WANT" ] && curl -fsSL -m 10 -o "$TMP_BIN.sha256" "$DOWNLOAD_URL.sha256" 2>/dev/null; then
+        WANT="$(awk '{print $1}' "$TMP_BIN.sha256")"
+      fi
+      if [ -n "$WANT" ]; then
+        GOT="$(sha256sum "$TMP_BIN" | awk '{print $1}')"
+        if [ "$GOT" != "$WANT" ]; then
+          echo "错误: SHA256 校验失败（期望 $WANT，实际 $GOT），已中止安装。" >&2
+          rm -f "$TMP_BIN" "$TMP_BIN.sha256"
+          exit 1
+        fi
+        echo "==> SHA256 校验通过"
+      else
+        echo "警告: 未提供 SHA256，无法验证下载的二进制是否完整/未被篡改。" >&2
+        echo "      建议重跑并加 --sha256 <发布页给出的校验值>。" >&2
+      fi
+      mv "$TMP_BIN" "$INSTALL_DIR/bin/panel"
+      rm -f "$TMP_BIN.sha256"
       ;;
   esac
 elif [ -f "$SCRIPT_DIR/bin/panel" ]; then
@@ -143,9 +171,13 @@ LISTEN_ADDR=:$PORT
 JWT_SECRET=$JWT_SECRET
 IDLE_TIMEOUT=5m
 EOF
-  echo "==> 已生成 $ENV_FILE（含随机 JWT_SECRET）"
+  # .env 含 JWT_SECRET：必须 0600，否则同机任意用户都能读走会话签名密钥
+  chmod 600 "$ENV_FILE"
+  echo "==> 已生成 $ENV_FILE（含随机 JWT_SECRET，权限 600）"
 else
-  echo "==> 已存在 $ENV_FILE，保留原配置"
+  # 升级场景：历史版本可能以 0644 创建，这里顺手收紧
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  echo "==> 已存在 $ENV_FILE，保留原配置（权限已收紧为 600）"
 fi
 
 # ---------- 注册 systemd 服务 ----------
@@ -174,6 +206,8 @@ KillSignal=SIGTERM
 KillMode=process
 TimeoutStopSec=10
 LimitNOFILE=65535
+# 新建文件默认 0077：确保后续写入的 .env/data/logs 不会因 umask 松散而泄漏
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target
@@ -197,3 +231,7 @@ echo "✅ IotaPanel 安装完成（二进制来源: $BIN_SRC）"
 echo "   访问地址: http://${IP:-127.0.0.1}:$PORT"
 echo "   首次访问将进入初始化向导（设置管理员账号 + 勾选基础插件）"
 echo "   配置文件: $ENV_FILE"
+echo ""
+echo "   🔑 首次初始化需要一次性令牌（防止别人抢先建号）："
+echo "         grep PANEL_SETUP_TOKEN $ENV_FILE"
+echo "      （启动日志里也会打印一次；初始化完成后该令牌立即作废）"

@@ -30,6 +30,7 @@ import (
 	"hash"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,7 +42,6 @@ const (
 	keyLen           = 32
 	saltLen          = 16
 	CookieName       = "mp_session"
-	sessionTTL       = 24 * time.Hour
 )
 
 // HashPassword 生成 salt（格式 "iterations:hex"，带迭代次数便于未来调整）与 PBKDF2 哈希。
@@ -95,6 +95,28 @@ func NeedsRehash(salt string) bool {
 	return ok && iter != iterations
 }
 
+// dummySalt/dummyHash 用于「用户不存在」时执行一次等价的 PBKDF2，
+// 使响应耗时与「用户存在但口令错误」一致，避免被当作用户名枚举的侧信道。
+// 这里的值只求格式合法，不参与任何鉴权判断。
+var (
+	dummySaltOnce sync.Once
+	dummySalt     string
+	dummyHashHex  string
+)
+
+// DummyVerify 消耗与真实校验相当的算力（固定迭代次数），恒返回 false。
+// 调用方在用户不存在时调用它，再统一返回「用户名或密码错误」。
+func DummyVerify() bool {
+	dummySaltOnce.Do(func() {
+		s := make([]byte, saltLen)
+		_, _ = rand.Read(s)
+		dummySalt = fmt.Sprintf("%d:%s", iterations, hex.EncodeToString(s))
+		dummyHashHex = hex.EncodeToString(make([]byte, keyLen))
+	})
+	_ = VerifyPassword("dummy-password-for-timing", dummySalt, dummyHashHex)
+	return false
+}
+
 // Session 是登录态载荷。
 type Session struct {
 	UID      int64  `json:"uid"`
@@ -105,22 +127,29 @@ type Session struct {
 
 // NewSession 生成一个新会话（含随机 JTI）。
 // ttl 为会话有效期：普通登录 24h；勾选「记住我」时 30 天。
-func NewSession(uid int64, username string, ttl time.Duration) *Session {
+func NewSession(uid int64, username string, ttl time.Duration) (*Session, error) {
 	b := make([]byte, 16)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		// 随机源失败时绝不能悄悄用全零 JTI：那会让所有会话 ID 相同，
+		// 「强制下线某个会话」就会变成「下线全部会话」。
+		return nil, fmt.Errorf("生成会话 ID 失败: %w", err)
+	}
 	return &Session{
 		UID:      uid,
 		Username: username,
 		Exp:      time.Now().Add(ttl).Unix(),
 		JTI:      hex.EncodeToString(b),
-	}
+	}, nil
 }
 
 // Token 返回 "payload.signature" 形式的 HMAC 签名令牌。
-func (s *Session) Token(secret []byte) string {
-	payload, _ := json.Marshal(s)
+func (s *Session) Token(secret []byte) (string, error) {
+	payload, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
 	b := base64.RawURLEncoding.EncodeToString(payload)
-	return b + "." + sign(b, secret)
+	return b + "." + sign(b, secret), nil
 }
 
 // ParseToken 校验签名与过期时间。

@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,42 +35,95 @@ import (
 )
 
 // loginGuard 登录失败锁定（内存态；重启后清零，符合极简内核设计）。
+//
+// 键由调用方决定（登录用「IP|用户名」，向导令牌用「IP」），thus 单人面板也不会
+// 被匿名者用固定用户名把管理员永久锁死。
+// maxEntries 限制表容量，防止攻击者用海量随机用户名撑爆内存。
 type loginGuard struct {
-	mu    sync.Mutex
-	fails map[string]int       // 用户名 -> 连续失败次数
-	until map[string]time.Time // 用户名 -> 锁定截止时间
+	mu         sync.Mutex
+	fails      map[string]int       // 键 -> 连续失败次数
+	until      map[string]time.Time // 键 -> 锁定截止时间
+	last       map[string]time.Time // 键 -> 最后一次失败时间（容量淘汰用）
+	maxEntries int
 }
 
-// remaining 返回剩余锁定时间；未锁定时为 0。
-func (g *loginGuard) remaining(username string) time.Duration {
+// newLoginGuard 构造一个失败锁定表（容量上限 10000 条）。
+func newLoginGuard() *loginGuard {
+	return &loginGuard{
+		fails:      map[string]int{},
+		until:      map[string]time.Time{},
+		last:       map[string]time.Time{},
+		maxEntries: 10000,
+	}
+}
+
+// pruneLocked 清理已过期条目，并在超容量时淘汰最久未失败的键。调用方须持锁。
+func (g *loginGuard) pruneLocked(now time.Time) {
+	for k, until := range g.until {
+		if !now.Before(until) {
+			delete(g.until, k)
+			delete(g.fails, k)
+			delete(g.last, k)
+		}
+	}
+	if len(g.fails) <= g.maxEntries {
+		return
+	}
+	keys := make([]string, 0, len(g.fails))
+	for k := range g.fails {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return g.last[keys[i]].Before(g.last[keys[j]]) })
+	for i := 0; i < len(keys)-g.maxEntries; i++ {
+		delete(g.fails, keys[i])
+		delete(g.last, keys[i])
+		delete(g.until, keys[i])
+	}
+}
+
+// remaining 返回剩余锁定时间；未锁定时为 0。锁定到期后计数自动清零。
+func (g *loginGuard) remaining(key string) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	until, ok := g.until[username]
-	if !ok || time.Now().After(until) {
+	until, ok := g.until[key]
+	if !ok {
+		return 0
+	}
+	now := time.Now()
+	if !now.Before(until) {
+		delete(g.until, key)
+		delete(g.fails, key)
+		delete(g.last, key)
 		return 0
 	}
 	return time.Until(until)
 }
 
 // recordFail 记录一次失败；达到上限则锁定，返回是否触发锁定。
-func (g *loginGuard) recordFail(username string, limit, lockMinutes int) (locked bool, remaining time.Duration) {
+// 触发锁定时清零计数，使锁定期满后重新获得完整尝试次数。
+func (g *loginGuard) recordFail(key string, limit, lockMinutes int) (locked bool, remaining time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.fails[username]++
-	if g.fails[username] >= limit {
-		until := time.Now().Add(time.Duration(lockMinutes) * time.Minute)
-		g.until[username] = until
+	now := time.Now()
+	g.pruneLocked(now)
+	g.fails[key]++
+	g.last[key] = now
+	if g.fails[key] >= limit {
+		until := now.Add(time.Duration(lockMinutes) * time.Minute)
+		g.until[key] = until
+		delete(g.fails, key)
 		return true, time.Until(until)
 	}
 	return false, 0
 }
 
-// reset 登录成功后清零失败记录与锁定。
-func (g *loginGuard) reset(username string) {
+// reset 成功后清零该键的失败记录与锁定。
+func (g *loginGuard) reset(key string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.fails, username)
-	delete(g.until, username)
+	delete(g.fails, key)
+	delete(g.until, key)
+	delete(g.last, key)
 }
 
 // securityPolicy 读取登录安全策略（默认 5 次 / 15 分钟，设置页可调）。
@@ -123,7 +177,8 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 		"security": map[string]any{
 			"fail_limit":          failLimit,
 			"lock_minutes":        lockMin,
-			"session_max_age_h":   24,
+			"session_max_age_h":   24, // 普通登录 24 小时；勾选「记住我」则为 30 天（720 小时）
+			"remember_max_age_h":  30 * 24,
 			"current_session_jti": sess.JTI,
 		},
 	})

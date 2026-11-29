@@ -23,8 +23,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
+
+	"iotapanel/internal/plugins"
 )
 
 // handleSystemRestart 触发面板重启（异步）：
@@ -36,23 +37,29 @@ func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(500 * time.Millisecond) // 确保响应已发出
 		exe, err := os.Executable()
 		if err != nil {
+			s.log.Error("重启失败：无法定位自身二进制", "err", err)
 			return
 		}
-		exec.Command(exe, "restart").Start()
+		cmd := exec.Command(exe, "restart")
+		if err := cmd.Start(); err != nil {
+			s.log.Error("重启失败：无法拉起 restart 子进程", "err", err)
+			return
+		}
+		// 必须回收子进程：否则它会以僵尸状态挂在面板进程下，直到面板退出才被 init 接管
+		if err := cmd.Wait(); err != nil {
+			s.log.Warn("restart 子进程退出异常", "err", err)
+		}
 	}()
 }
 
 // handleLog 返回核心日志 logs/panel.log 的最后 150 行。
+// 与插件日志共用尾部读取实现：整文件读入内存在日志涨到 GB 级时会把面板打爆。
 func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 	path := filepath.Join(s.cfg.Home, "logs", "panel.log")
-	data, err := os.ReadFile(path)
+	tail, err := plugins.TailFile(path, 150, 512<<10)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]string{"log": ""})
 		return
 	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > 150 {
-		lines = lines[len(lines)-150:]
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"log": strings.Join(lines, "\n")})
+	writeJSON(w, http.StatusOK, map[string]string{"log": tail})
 }

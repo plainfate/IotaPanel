@@ -60,7 +60,7 @@
       </div>
       <div class="settings-card">
         <h3 data-i18n="ovInstalled"></h3>
-        <div id="ov-plugins-list" class="muted" style="font-size:13px">加载中…</div>
+        <div id="ov-plugins-list" class="muted" style="font-size:13px" data-i18n="ovLoading"></div>
       </div>
     </div>
 
@@ -75,7 +75,7 @@
           <input class="input" id="url-sha256" placeholder="SHA256（可选）" data-i18n="plShaPh" data-i18n-ph style="flex:1;min-width:190px;font-family:ui-monospace,monospace;font-size:12px">
           <button class="btn btn-primary" id="btn-url-install" data-i18n="plDownload"></button>
         </div>
-        <div class="muted" style="font-size:12px;margin-top:8px">GitHub Release 的 .tar.gz 直链可直接粘贴；手动安装：把插件目录复制到 <code style="font-family:ui-monospace,monospace">PANEL_HOME/plugins/&lt;name&gt;/</code> 后 <code style="font-family:ui-monospace,monospace">panel restart</code>。</div>
+        <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="plManualHint"></div>
       </div>
       <div class="settings-card">
         <h3 data-i18n="ovInstalled"></h3>
@@ -113,7 +113,18 @@
       <!-- 账户与安全 -->
       <div class="settings-card">
         <h3>👤 <span data-i18n="acTitle"></span></h3>
-        <div class="kv"><span class="k" data-i18n="acUsername"></span><span id="acc-username">-</span> <button class="btn btn-ghost btn-sm" id="btn-change-username">修改用户名</button></div>
+        <div class="kv">
+          <span class="k" data-i18n="acUsername"></span>
+          <span id="acc-username-wrap" style="display:flex;gap:8px;align-items:center">
+            <span id="acc-username">-</span>
+            <button class="btn btn-ghost btn-sm" id="btn-change-username" data-i18n="acChangeUser"></button>
+          </span>
+          <span id="acc-username-edit" class="hidden" style="display:flex;gap:6px;align-items:center">
+            <input class="input" id="acc-username-input" style="max-width:180px;padding:4px 8px" autocomplete="off">
+            <button class="btn btn-primary btn-sm" id="btn-save-username" data-i18n="acSaveUser"></button>
+            <button class="btn btn-ghost btn-sm" id="btn-cancel-username" data-i18n="acCancel"></button>
+          </span>
+        </div>
         <div class="kv"><span class="k" data-i18n="acCreated"></span><span id="acc-created">-</span></div>
         <div class="kv"><span class="k" data-i18n="acLastLogin"></span><span id="acc-last-login">-</span></div>
         <h4 style="margin:16px 0 10px;font-size:13px;color:var(--muted)" data-i18n="acChangePw"></h4>
@@ -140,8 +151,8 @@
           <button class="btn btn-sm" id="btn-revoke-all" data-i18n="acRevokeAll"></button>
         </div>
         <table class="portmap">
-          <thead><tr><th data-i18n="acTime"></th><th data-i18n="acIp"></th><th data-i18n="acBrowser"></th><th style="text-align:right">操作</th></tr></thead>
-          <tbody id="sessions-body"><tr><td colspan="4" style="color:var(--muted)">加载中…</td></tr></tbody>
+          <thead><tr><th data-i18n="acTime"></th><th data-i18n="acIp"></th><th data-i18n="acBrowser"></th><th style="text-align:right" data-i18n="acAction"></th></tr></thead>
+          <tbody id="sessions-body"><tr><td colspan="4" style="color:var(--muted)" data-i18n="ovLoading"></td></tr></tbody>
         </table>
       </div>
 
@@ -150,13 +161,13 @@
         <h3>⚙️ <span data-i18n="soTitle"></span></h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn btn-danger" id="btn-restart" data-i18n="soRestart"></button>
-          <span class="muted" style="font-size:12px">等价于命令行 <code style="font-family:ui-monospace,monospace">panel restart</code>（或 systemctl restart iotapanel）</span>
+          <span class="muted" style="font-size:12px" data-i18n="soRestartHint"></span>
         </div>
         <h4 style="margin:16px 0 8px;font-size:13px;color:var(--muted)" data-i18n="soCoreLog"></h4>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
           <button class="btn btn-ghost btn-sm" id="btn-core-log" data-i18n="soRefreshLog"></button>
         </div>
-        <pre id="core-log" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:11.5px;max-height:220px;overflow-y:auto;white-space:pre-wrap;word-break:break-all">（暂无日志）</pre>
+        <pre id="core-log" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:11.5px;max-height:220px;overflow-y:auto;white-space:pre-wrap;word-break:break-all"></pre>
       </div>
 
       <!-- 插件策略 -->
@@ -187,13 +198,12 @@
       <div class="page-sub" data-i18n="abSub"></div>
       <div class="about-card">
         <div class="kv"><span class="k" data-i18n="ovVersion"></span><span id="about-version">-</span></div>
-        <div class="kv"><span class="k">安装目录（PANEL_HOME）</span><span id="about-home">-</span></div>
+        <div class="kv"><span class="k" data-i18n="svInstallDir"></span><span id="about-home">-</span></div>
         <div class="kv"><span class="k" data-i18n="ovListen"></span><span id="about-listen">-</span></div>
         <div class="kv"><span class="k" data-i18n="ovUptime"></span><span id="about-uptime">-</span></div>
       </div>
       <div class="about-card" style="color:var(--muted);font-size:13px">
-        核心仅负责：用户认证、反向代理网关、插件进程调度。插件是独立同级进程，可用任意语言编写；
-        默认休眠、按需冷启动、空闲自动退出释放内存；开启「后台保活」后进程常驻，核心重启也不受影响。
+        <span data-i18n="abCore"></span>
       </div>
     </div>
   </main>
@@ -206,8 +216,8 @@
   <div class="dr-title" id="dr-title">-</div>
   <div style="color:var(--muted);font-size:12.5px" id="dr-meta">-</div>
 
-  <div class="dr-row"><span class="k">运行状态</span><span id="dr-status">-</span></div>
-  <div class="dr-row"><span class="k">端口 / PID</span><span id="dr-port">-</span></div>
+  <div class="dr-row"><span class="k" data-i18n="drStatus"></span><span id="dr-status">-</span></div>
+  <div class="dr-row"><span class="k" data-i18n="drPortPid"></span><span id="dr-port">-</span></div>
   <div class="dr-row">
     <span class="k" data-i18n="drKeepalive"></span>
     <label class="switch"><input type="checkbox" id="dr-keepalive"><span class="slider"></span></label>
@@ -219,14 +229,14 @@
     <button class="btn btn-sm" id="dr-restart" data-i18n="drRestart"></button>
   </div>
 
-  <h4>插件日志</h4>
+  <h4 data-i18n="drLog"></h4>
   <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
     <button class="btn btn-ghost btn-sm" id="dr-log-refresh" data-i18n="soRefreshLog"></button>
     <span style="color:var(--muted);font-size:12px">logs/plugins/&lt;name&gt;.log</span>
   </div>
-  <pre id="dr-log">（暂无日志）</pre>
+  <pre id="dr-log"></pre>
 
-  <h4>危险操作</h4>
+  <h4 data-i18n="drDanger"></h4>
   <button class="btn btn-danger btn-sm" style="width:100%;justify-content:center" id="dr-uninstall" data-i18n="drUninstall"></button>
 </aside>
 

@@ -20,8 +20,20 @@
     <div class="brand-big"><span class="brand-dot">☁</span> IotaPanel</div>
     <div class="auth-sub" data-i18n="spWelcome"></div>
 
+    <!-- Step 0：初始化令牌校验（防公网抢先建号） -->
+    <div id="step-token">
+      <div class="step-title" data-i18n="spTokenTitle"></div>
+      <div class="auth-sub" style="margin-bottom:14px" data-i18n="spTokenHint"></div>
+      <div class="field">
+        <label for="s-token" data-i18n="spTokenLabel"></label>
+        <input class="input" id="s-token" autocomplete="off" data-i18n="spTokenPh" data-i18n-ph>
+      </div>
+      <div class="error-text" id="setup-error0"></div>
+      <button class="btn btn-primary" style="width:100%;justify-content:center" id="btn-token" data-i18n="spTokenBtn"></button>
+    </div>
+
     <!-- Step 1：注册管理员账号 -->
-    <div id="step-admin">
+    <div id="step-admin" class="hidden">
       <div class="step-title" data-i18n="spStep1"></div>
       <div class="field">
         <label for="s-username" data-i18n="lgUsername"></label>
@@ -73,9 +85,36 @@ function esc(s) {
 }
 
 function show(id) {
-  ['step-admin', 'step-plugins', 'step-progress'].forEach(x => $(x).classList.add('hidden'));
+  ['step-token', 'step-admin', 'step-plugins', 'step-progress'].forEach(x => $(x).classList.add('hidden'));
   $(id).classList.remove('hidden');
 }
+
+/* ---------- Step 0：校验初始化令牌，换取向导通行证 ---------- */
+$('btn-token').addEventListener('click', async () => {
+  const tok = $('s-token').value.trim();
+  $('setup-error0').textContent = '';
+  if (!tok) { $('setup-error0').textContent = t('spErrTokenRequired'); return; }
+  $('btn-token').disabled = true;
+  try {
+    const res = await fetch('/api/setup/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tok }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      $('setup-error0').textContent = d.error || ('验证失败: HTTP ' + res.status);
+      return;
+    }
+    show('step-admin');
+    $('s-username').focus();
+  } catch (e) {
+    $('setup-error0').textContent = '网络错误: ' + e.message;
+  } finally {
+    $('btn-token').disabled = false;
+  }
+});
+$('s-token').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-token').click(); });
 
 /* ---------- Step 1 → 2：校验账号并加载插件目录 ---------- */
 $('btn-next').addEventListener('click', async () => {
@@ -83,9 +122,9 @@ $('btn-next').addEventListener('click', async () => {
   const pw = $('s-password').value;
   const pw2 = $('s-password2').value;
   $('setup-error').textContent = '';
-  if (username.length < 3) return $('setup-error').textContent = '用户名至少 3 个字符';
-  if (pw.length < 6) return $('setup-error').textContent = '密码至少 6 位';
-  if (pw !== pw2) return $('setup-error').textContent = '两次输入的密码不一致';
+  if (username.length < 3) return $('setup-error').textContent = t('spErrUserShort');
+  if (pw.length < 6) return $('setup-error').textContent = t('spErrPwShort');
+  if (pw !== pw2) return $('setup-error').textContent = t('spErrPwMismatch');
   try {
     // 拉取商城插件目录用于勾选（未初始化时接口无需登录）
     const data = await (await fetch('/api/store')).json();
@@ -103,11 +142,11 @@ $('btn-next').addEventListener('click', async () => {
       list.appendChild(div);
     });
     if (!(data.store || []).length) {
-      list.innerHTML = '<div class="check-item ci-desc">暂无可用插件</div>';
+      list.innerHTML = '<div class="check-item ci-desc">' + esc(t('spNoPlugins')) + '</div>';
     }
     show('step-plugins');
   } catch (err) {
-    $('setup-error').textContent = '加载插件目录失败: ' + err.message;
+    $('setup-error').textContent = t('spErrStore') + ': ' + err.message;
   }
 });
 
@@ -131,7 +170,7 @@ async function submitSetup(plugins) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    alert('初始化失败: ' + (d.error || res.status));
+    alert(t('spErrSetup') + ': ' + (d.error || res.status));
     show('step-admin');
     return;
   }
@@ -145,10 +184,10 @@ function pollProgress() {
       const d = await (await fetch('/api/setup/status')).json();
       const pct = d.total > 0 ? Math.round(d.done / d.total * 100) : 100;
       $('progress-bar').style.width = pct + '%';
-      $('progress-text').textContent = d.current ? (d.current + ' … (' + d.done + '/' + d.total + ')') : '准备中…';
+      $('progress-text').textContent = d.current ? (d.current + ' … (' + d.done + '/' + d.total + ')') : t('spPreparing');
       if (d.complete) {
         clearInterval(timer);
-        $('progress-text').textContent = '✅ 初始化完成，即将跳转到登录页…';
+        $('progress-text').textContent = '✅ ' + t('spDoneText');
         setTimeout(() => location.href = '/login', 800);
       } else if (d.error) {
         clearInterval(timer);

@@ -108,7 +108,7 @@ func TestSessions(t *testing.T) {
 	if err := d.CreateSession(Session{TokenHash: "def", JTI: "j2", Username: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, _ := d.GetSessionByTokenHash("abc"); !found {
+	if _, found := d.GetSessionByTokenHash("abc"); !found {
 		t.Fatal("session lookup failed")
 	}
 	// 单账号单会话：保留 j1，踢掉 j2
@@ -116,7 +116,7 @@ func TestSessions(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("RevokeOtherSessions = %d, %v; want 1", n, err)
 	}
-	s, found, _ := d.GetSessionByTokenHash("def")
+	s, found := d.GetSessionByTokenHash("def")
 	if !found || !s.Revoked {
 		t.Fatal("revoked session should be marked")
 	}
@@ -124,7 +124,7 @@ func TestSessions(t *testing.T) {
 	if err := d.RevokeSessionByTokenHash("abc"); err != nil {
 		t.Fatal(err)
 	}
-	if s, _, _ := d.GetSessionByTokenHash("abc"); !s.Revoked {
+	if s, _ := d.GetSessionByTokenHash("abc"); !s.Revoked {
 		t.Fatal("logout should revoke by token hash")
 	}
 }

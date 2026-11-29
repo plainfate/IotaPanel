@@ -24,6 +24,7 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,10 +34,17 @@ import (
 
 // DB 是持久化存储句柄。
 type DB struct {
-	mu   sync.Mutex
-	path string
-	data *storeData
+	mu     sync.Mutex
+	path   string
+	data   *storeData
+	closed bool
+	// warn 记录打开阶段的非致命异常（例如「主文件损坏、已从备份恢复」）。
+	// 这些情况不该阻止面板启动，但必须让运维在启动日志里看见。
+	warn string
 }
+
+// OpenWarning 返回打开存储时发生的非致命异常（无异常时为空串）。
+func (d *DB) OpenWarning() string { return d.warn }
 
 // storeData 是持久化数据的整体结构。
 type storeData struct {
@@ -91,17 +99,23 @@ func Open(home string) (*DB, error) {
 	path := filepath.Join(dataDir, "panel.json")
 	d := &DB{path: path, data: &storeData{Settings: map[string]string{}}}
 	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, d.data); err != nil {
-			// 主文件存在但损坏：回退到上一份备份（与注释一致）
-			if bak, berr := os.ReadFile(path + ".bak"); berr == nil {
-				if uerr := json.Unmarshal(bak, d.data); uerr != nil {
-					return nil, fmt.Errorf("解析 panel.json 失败: %w", err)
-				}
-			} else {
-				return nil, fmt.Errorf("解析 panel.json 失败: %w", err)
+		if uerr := json.Unmarshal(data, d.data); uerr != nil {
+			// 主文件存在但损坏：回退到上一份备份。
+			// 回退成功后必须把损坏文件改名留存（.corrupt）：否则下一次 save 会把
+			// .bak 覆盖成这份坏数据，用户就再没有可回滚的完好副本了。
+			bak, berr := os.ReadFile(path + ".bak")
+			if berr != nil {
+				return nil, fmt.Errorf("解析 panel.json 失败: %w（备份不可用: %v）", uerr, berr)
 			}
+			if uerr2 := json.Unmarshal(bak, d.data); uerr2 != nil {
+				return nil, fmt.Errorf("解析 panel.json 失败: %w（备份同样损坏: %v）", uerr, uerr2)
+			}
+			corrupt := path + ".corrupt"
+			_ = os.Rename(path, corrupt)
+			d.warn = fmt.Sprintf("panel.json 已损坏，已从备份恢复；损坏文件留存为 %s（原因: %v）",
+				filepath.Base(corrupt), uerr)
 		}
-	} else if data, err := os.ReadFile(path+".bak"); err == nil {
+	} else if data, err := os.ReadFile(path + ".bak"); err == nil {
 		// 主文件缺失：回退到上一份备份
 		if err := json.Unmarshal(data, d.data); err != nil {
 			return nil, fmt.Errorf("解析 panel.json.bak 失败: %w", err)
@@ -115,27 +129,85 @@ func Open(home string) (*DB, error) {
 	return d, nil
 }
 
-// Close 落盘并关闭。
-func (d *DB) Close() error { return d.save() }
+// Close 落盘并关闭。重复调用安全：退出路径上 defer 与显式调用可能同时存在。
+func (d *DB) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil
+	}
+	err := d.save()
+	d.closed = true
+	return err
+}
 
-// save 原子写盘（临时文件 + rename），写入前把旧文件保留为 .bak（可回滚）。
+// save 原子写盘（调用方须持锁）。
+//
+// 顺序很关键：先把新数据写进 .tmp 并 fsync，再把旧文件内容另存为 .bak，
+// 最后 rename(.tmp → panel.json)。全程任何一步失败，panel.json 都还是旧的完好数据。
+// 旧实现是「先 rename 主文件为 .bak，再写 .tmp」，一旦写 .tmp 失败（磁盘满、权限变化），
+// 主文件已经消失，只剩备份可用——正是审计里点名的「主文件不存在的窗口」。
 func (d *DB) save() error {
+	if d.closed {
+		return errors.New("数据库已关闭，拒绝写入")
+	}
 	data, err := json.MarshalIndent(d.data, "", "  ")
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(d.path); err == nil {
-		_ = os.Rename(d.path, d.path+".bak") // 上一份数据备份
-	}
 	tmp := d.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeFileSync(tmp, data, 0o600); err != nil {
 		return err
+	}
+	// 备份失败不阻断本次保存（主文件仍是旧数据，rename 之后新数据才生效）
+	if old, readErr := os.ReadFile(d.path); readErr == nil {
+		_ = writeFileSync(d.path+".bak", old, 0o600)
 	}
 	return os.Rename(tmp, d.path)
 }
 
+// writeFileSync 写文件并 fsync：rename 之前必须确保数据真的落盘，
+// 否则断电后可能出现「文件名在、内容为空」的 0 字节 panel.json。
+func writeFileSync(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 // Now 返回当前时间的 RFC3339 字符串（统一时间格式用）。
 func Now() string { return time.Now().Format(time.RFC3339) }
+
+// nextID 返回下一个可用 ID：取现有最大值 + 1。
+// 旧实现是 len+1——删掉一条记录后新记录会复用被删者的 ID，
+// 而日志、会话、邀请里可能已经引用过那个 ID。
+func nextID(ids []int64) int64 {
+	var max int64
+	for _, id := range ids {
+		if id > max {
+			max = id
+		}
+	}
+	return max + 1
+}
+
+// userIDsLocked 提取用户 ID 列表（配合 nextID 取下一个可用 ID）。
+func userIDsLocked(users []User) []int64 {
+	ids := make([]int64, 0, len(users))
+	for _, u := range users {
+		ids = append(ids, u.ID)
+	}
+	return ids
+}
 
 // ---------- 用户 ----------
 
@@ -155,7 +227,7 @@ func (d *DB) CreateUser(u User) error {
 			return fmt.Errorf("用户名已存在")
 		}
 	}
-	u.ID = int64(len(d.data.Users) + 1)
+	u.ID = nextID(userIDsLocked(d.data.Users))
 	if u.CreatedAt == "" {
 		u.CreatedAt = Now()
 	}
@@ -237,15 +309,16 @@ func (d *DB) ListPlugins() ([]PluginRecord, error) {
 }
 
 // GetPlugin 按名查询插件；第二个返回值为是否存在。
-func (d *DB) GetPlugin(name string) (PluginRecord, bool, error) {
+// （早期版本第三个返回值是永远为 nil 的 error，纯属误导，已去掉。）
+func (d *DB) GetPlugin(name string) (PluginRecord, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, p := range d.data.Plugins {
 		if p.Name == name {
-			return p, true, nil
+			return p, true
 		}
 	}
-	return PluginRecord{}, false, nil
+	return PluginRecord{}, false
 }
 
 // UpsertPlugin 写入/更新插件记录（安装或升级时调用，keepalive 单独维护）。
@@ -293,13 +366,13 @@ func (d *DB) SetKeepalive(name string, v bool) error {
 
 // IsInstalled 判断插件是否已安装（实现 plugins.Store 接口）。
 func (d *DB) IsInstalled(name string) bool {
-	_, ok, _ := d.GetPlugin(name)
+	_, ok := d.GetPlugin(name)
 	return ok
 }
 
 // IsKeepalive 判断插件是否开启了后台保活（实现 plugins.Store 接口）。
 func (d *DB) IsKeepalive(name string) bool {
-	p, ok, _ := d.GetPlugin(name)
+	p, ok := d.GetPlugin(name)
 	return ok && p.Keepalive
 }
 
@@ -323,11 +396,45 @@ func (d *DB) SetSetting(key, value string) error {
 
 // ---------- 会话 ----------
 
-// CreateSession 记录一个登录会话。
+// maxSessions 会话表容量上限。超出时淘汰最旧的已失效记录，其次淘汰最旧记录。
+// 面板是单管理员场景，正常不会接近这个数字；设上限只为防御「会话只增不减」无限膨胀
+// （每次登录写一条，永不清理会让 panel.json 与内存都持续增长，鉴权还每次线性扫描）。
+const maxSessions = 512
+
+// pruneSessionsLocked 清理失效会话：先删已过期与已吊销，再按容量上限淘汰最旧记录。
+// 调用方须持锁。
+func (d *DB) pruneSessionsLocked(now time.Time) {
+	if len(d.data.Sessions) == 0 {
+		return
+	}
+	kept := d.data.Sessions[:0]
+	for _, s := range d.data.Sessions {
+		if s.Revoked {
+			continue
+		}
+		if exp, err := time.Parse(time.RFC3339, s.ExpiresAt); err == nil && now.After(exp) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	d.data.Sessions = kept
+	if len(d.data.Sessions) <= maxSessions {
+		return
+	}
+	// 仍超限：保留最新的 maxSessions 条（Sessions 按写入顺序追加）
+	d.data.Sessions = append([]Session(nil), d.data.Sessions[len(d.data.Sessions)-maxSessions:]...)
+}
+
+// CreateSession 记录一个登录会话（写入前先修剪失效记录）。
 func (d *DB) CreateSession(s Session) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s.ID = int64(len(d.data.Sessions) + 1)
+	d.pruneSessionsLocked(time.Now())
+	ids := make([]int64, 0, len(d.data.Sessions))
+	for _, s := range d.data.Sessions {
+		ids = append(ids, s.ID)
+	}
+	s.ID = nextID(ids)
 	if s.CreatedAt == "" {
 		s.CreatedAt = Now()
 	}
@@ -336,15 +443,15 @@ func (d *DB) CreateSession(s Session) error {
 }
 
 // GetSessionByTokenHash 按令牌哈希查询会话（认证中间件用）。
-func (d *DB) GetSessionByTokenHash(hash string) (Session, bool, error) {
+func (d *DB) GetSessionByTokenHash(hash string) (Session, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, s := range d.data.Sessions {
 		if s.TokenHash == hash {
-			return s, true, nil
+			return s, true
 		}
 	}
-	return Session{}, false, nil
+	return Session{}, false
 }
 
 // ListSessions 返回某用户的全部会话（按创建时间倒序）。

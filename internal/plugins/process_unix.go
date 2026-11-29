@@ -21,6 +21,7 @@ package plugins
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,6 +30,28 @@ import (
 // processAlive 判断进程是否存活（unix：kill(pid, 0)）。
 func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
+}
+
+// ownsPlugin 判断 pid 对应的进程是否真的就是 pluginDir 下的插件程序。
+//
+// 为什么需要：核心重启后只凭 port-map.json 里的「端口在监听 + PID 存活」认领残留进程，
+// 而 PID 会被系统回收、端口也可能被别的服务占用。认领错了的后果是把用户请求代理到
+// 一个毫不相干的进程上（例如别的面板、别的本地服务），既泄露数据也难以排查。
+func ownsPlugin(pid int, pluginDir string) bool {
+	if pid <= 0 {
+		return false
+	}
+	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	if err != nil {
+		return false
+	}
+	// 插件程序被替换/删除后，readlink 会追加 " (deleted)"
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	rel, err := filepath.Rel(pluginDir, exe)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // procStartTick 读取 /proc/<pid>/stat 中的进程启动时钟节拍（整体第 22 字段）。

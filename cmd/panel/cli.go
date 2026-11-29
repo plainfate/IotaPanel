@@ -119,19 +119,44 @@ func runSystemctl(action string) error {
 }
 
 // findPanelPIDs 返回当前运行中的面板进程 PID（排除自身）。
+//
+// 只按进程名匹配并不安全：容器、多用户主机上任何同名程序都会中招，
+// 而这串 PID 随后会被 `kill -TERM`。这里再核对 /proc/<pid>/exe 与自身二进制，
+// 只接受「同一个可执行文件」的进程；内核不允许读取时退回旧的按名匹配。
 func findPanelPIDs() []int {
 	out, err := exec.Command("pgrep", "-x", "panel").Output()
 	if err != nil {
 		return nil
 	}
 	self := os.Getpid()
+	selfExe, _ := os.Executable()
 	var pids []int
 	for _, f := range strings.Fields(string(out)) {
-		if pid, err := strconv.Atoi(f); err == nil && pid != self {
-			pids = append(pids, pid)
+		pid, err := strconv.Atoi(f)
+		if err != nil || pid == self {
+			continue
 		}
+		if selfExe != "" && !sameExecutable(pid, selfExe) {
+			continue
+		}
+		pids = append(pids, pid)
 	}
 	return pids
+}
+
+// sameExecutable 判断 pid 的运行镜像与 want 是否指向同一个可执行文件。
+// 读不到 /proc（非 Linux、或权限不足）时返回 true，保持原有行为而不是误判「未运行」。
+func sameExecutable(pid int, want string) bool {
+	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	if err != nil {
+		return true
+	}
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	if exe == want {
+		return true
+	}
+	resolved, rerr := filepath.EvalSymlinks(want)
+	return rerr == nil && exe == resolved
 }
 
 func cliStart() {
@@ -161,15 +186,23 @@ func cliStart() {
 		fmt.Println("无法定位自身二进制:", err)
 		os.Exit(1)
 	}
-	logFile, _ := os.OpenFile("/tmp/iotapanel.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	logPath := "/tmp/iotapanel.log"
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Println("无法写入启动日志:", logPath, err)
+		os.Exit(1)
+	}
 	cmd := exec.Command("nohup", exe, "serve")
 	cmd.Env = os.Environ()
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
 		fmt.Println("启动失败:", err)
 		os.Exit(1)
 	}
-	fmt.Println("✅ 已启动（非 systemd，日志: /tmp/iotapanel.log）")
+	// 子进程已继承自己的句柄副本，父进程这份要关掉，否则每次 start 都漏一个 fd
+	_ = logFile.Close()
+	fmt.Println("✅ 已启动（非 systemd，日志:", logPath+"）")
 }
 
 func cliStop() {
@@ -286,7 +319,7 @@ func cliStatus() {
 	}
 	if hasSystemd() {
 		active, _ := exec.Command("systemctl", "is-active", serviceName).Output()
-		fmt.Printf("systemd 服务: %s", active)
+		fmt.Printf("systemd 服务: %s\n", strings.TrimSpace(string(active)))
 	}
 	pids := findPanelPIDs()
 	if len(pids) > 0 {

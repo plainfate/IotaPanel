@@ -79,8 +79,14 @@ func TestLegacyHashCompatibility(t *testing.T) {
 
 func TestTokenRoundtrip(t *testing.T) {
 	secret := []byte("test-secret")
-	s := NewSession(1, "admin", time.Hour)
-	tok := s.Token(secret)
+	s, err := NewSession(1, "admin", time.Hour)
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	tok, err := s.Token(secret)
+	if err != nil {
+		t.Fatalf("Token: %v", err)
+	}
 	parsed, ok := ParseToken(tok, secret)
 	if !ok {
 		t.Fatal("valid token rejected")
@@ -95,8 +101,15 @@ func TestTokenRoundtrip(t *testing.T) {
 	if _, ok := ParseToken(tok+"x", secret); ok {
 		t.Fatal("tampered token accepted")
 	}
-	expired := NewSession(1, "admin", -time.Minute)
-	if _, ok := ParseToken(expired.Token(secret), secret); ok {
+	expired, err := NewSession(1, "admin", -time.Minute)
+	if err != nil {
+		t.Fatalf("NewSession(expired): %v", err)
+	}
+	expiredTok, err := expired.Token(secret)
+	if err != nil {
+		t.Fatalf("Token(expired): %v", err)
+	}
+	if _, ok := ParseToken(expiredTok, secret); ok {
 		t.Fatal("expired token accepted")
 	}
 	if _, ok := ParseToken("garbage.not-a-signature", secret); ok {

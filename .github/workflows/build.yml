@@ -24,8 +24,63 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Test
-        run: go test ./...
+      - name: Format check
+        run: |
+          fmt_out="$(gofmt -l $(git ls-files '*.go'))"
+          if [ -n "$fmt_out" ]; then
+            echo "以下文件未按 gofmt 格式化，请运行 gofmt -w："
+            echo "$fmt_out"
+            exit 1
+          fi
+
+      # -race 用于捕获插件管理器/网关的并发问题（普通 go test 抓不到）
+      - name: Test (race detector)
+        run: go test -race ./...
 
       - name: Show artifact
         run: ls -lh bin/panel && ./bin/panel version
+
+  # 跨平台构建：本项目号称三系统通用，必须真正编得出来
+  cross-build:
+    name: Cross Build (${{ matrix.os }}-${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+          - os: linux
+            arch: arm64
+          - os: darwin
+            arch: amd64
+          - os: darwin
+            arch: arm64
+          - os: windows
+            arch: amd64
+          - os: windows
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+      - name: Build core
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p internal/embed/plugins && touch internal/embed/plugins/.keep
+          go build -o /tmp/panel ./cmd/panel
+      - name: Build plugins
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          for p in file-manager resource-monitor hello https-front mcp-agent terminal; do
+            echo "--- $p ($GOOS/$GOARCH)"
+            go build -o /tmp/plugin ./plugins/$p
+          done

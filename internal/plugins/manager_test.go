@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -37,8 +38,8 @@ type mockStore struct {
 func newMockStore() *mockStore {
 	return &mockStore{installed: map[string]bool{}, keepalive: map[string]bool{}}
 }
-func (m *mockStore) IsInstalled(name string) bool          { return m.installed[name] }
-func (m *mockStore) IsKeepalive(name string) bool          { return m.keepalive[name] }
+func (m *mockStore) IsInstalled(name string) bool           { return m.installed[name] }
+func (m *mockStore) IsKeepalive(name string) bool           { return m.keepalive[name] }
 func (m *mockStore) SetKeepalive(name string, v bool) error { m.keepalive[name] = v; return nil }
 
 func testLogger() *slog.Logger {
@@ -107,34 +108,67 @@ func TestAllocPortSkipsOccupied(t *testing.T) {
 	}
 }
 
-func TestSameProcess(t *testing.T) {
-	cmd := exec.Command("sleep", "30")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+// TestHelperProcessSleep 是一个「自我派生」的子进程入口：
+// 测试会以自身可执行文件 + 环境变量标记的方式启动它，让它睡眠若干秒。
+// 这样无需依赖外部的 sleep/sh 命令，Windows/macOS/Linux 皆可运行。
+func TestHelperProcessSleep(t *testing.T) {
+	if os.Getenv("GO_TEST_HELPER_SLEEP") != "1" {
+		return // 作为普通测试运行时什么都不做
 	}
-	defer cmd.Process.Kill()
+	d, _ := time.ParseDuration(os.Getenv("GO_TEST_SLEEP_FOR"))
+	if d <= 0 {
+		d = 30 * time.Second
+	}
+	time.Sleep(d)
+	os.Exit(0)
+}
+
+// startSleepProcess 启动一个真实存活的子进程（跨平台，不依赖外部命令）。
+func startSleepProcess(t *testing.T, d time.Duration) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("获取测试二进制路径失败: %v", err)
+	}
+	cmd := exec.Command(exe, "-test.run=TestHelperProcessSleep")
+	cmd.Env = append(os.Environ(),
+		"GO_TEST_HELPER_SLEEP=1",
+		"GO_TEST_SLEEP_FOR="+d.String(),
+	)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("启动辅助子进程失败: %v", err)
+	}
+	return cmd
+}
+
+func TestSameProcess(t *testing.T) {
+	cmd := startSleepProcess(t, 30*time.Second)
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
 
 	rt := &Runtime{pid: cmd.Process.Pid}
 	rt.startTick, _ = procStartTick(rt.pid)
-	if rt.startTick == 0 {
-		t.Skip("无法读取进程启动节拍（非 Linux 或 /proc 不可用）")
-	}
+
+	// 存活进程必须被认为「是同一进程」
 	if !sameProcess(rt) {
-		t.Fatal("live process should match its start tick")
+		t.Fatal("存活进程应被判定为同一进程")
 	}
-	// 进程退出后：/proc 消失 → 不应再认为同一进程
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
+
+	// 进程退出后不应再被认作同一进程（避免 PID 复用误杀无辜进程）。
+	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if !sameProcess(rt) {
-			break
+			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if sameProcess(rt) {
-		t.Fatal("dead process should not match")
+	// Windows 上 processAlive 恒为 true（无轻量存活性查询），此处退化为跳过
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 无轻量进程存活查询，存活性判断退化为保守等待（见 process_windows.go）")
 	}
+	t.Fatal("已退出进程不应再被判定为同一进程")
 }

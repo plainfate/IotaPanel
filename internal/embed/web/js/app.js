@@ -33,7 +33,22 @@ function toast(msg, type = 'ok') {
 function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    // 单引号与反引号也要转：插件名/标题来自 manifest，可能被拼进单引号或模板字符串上下文
+    .replace(/'/g, '&#39;').replace(/`/g, '&#96;');
+}
+
+/** 把秒数说成人话：刚启动的面板不该显示「0 小时 0 分」 */
+function humanDuration(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor(sec % 86400 / 3600);
+  const m = Math.floor(sec % 3600 / 60);
+  const s = sec % 60;
+  if (d > 0) return d + ' 天 ' + h + ' 小时';
+  if (h > 0) return h + ' 小时 ' + m + ' 分';
+  if (m > 0) return m + ' 分 ' + s + ' 秒';
+  return s + ' 秒';
 }
 
 /* ---------- 全局状态 ---------- */
@@ -120,17 +135,34 @@ function bindGlobalEvents() {
     try { await api('/api/logout', { method: 'POST' }); } catch { /* 忽略 */ }
     location.href = '/login';
   });
-  // 修改用户名
-  $('#btn-change-username').addEventListener('click', async () => {
+  // 修改用户名：用页面内的行内编辑，不用 prompt()（原生弹窗无法校验、无法取消、样式割裂）
+  $('#btn-change-username').addEventListener('click', () => {
+    $('#acc-username-input').value = $('#acc-username').textContent;
+    $('#acc-username-wrap').classList.add('hidden');
+    $('#acc-username-edit').classList.remove('hidden');
+    $('#acc-username-input').focus();
+  });
+  const cancelUsername = () => {
+    $('#acc-username-edit').classList.add('hidden');
+    $('#acc-username-wrap').classList.remove('hidden');
+  };
+  $('#btn-cancel-username').addEventListener('click', cancelUsername);
+  $('#acc-username-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') cancelUsername();
+    if (e.key === 'Enter') $('#btn-save-username').click();
+  });
+  $('#btn-save-username').addEventListener('click', async () => {
     const cur = $('#acc-username').textContent;
-    const name = prompt('输入新的用户名（3-32 个字符，修改后无需重新登录）：', cur);
-    if (!name || name === cur) return;
+    const name = $('#acc-username-input').value.trim();
+    if (name === cur) { cancelUsername(); return; }
+    if (name.length < 3 || name.length > 32) return toast('用户名需为 3-32 个字符', 'err');
     try {
       await api('/api/account/username', {
         method: 'POST',
         body: JSON.stringify({ new_username: name }),
       });
       toast('用户名已修改为 ' + name);
+      cancelUsername();
       renderAccount();
     } catch (e) { toast(e.message, 'err'); }
   });
@@ -152,7 +184,7 @@ function bindGlobalEvents() {
     api('/api/settings', { method: 'PUT', body: JSON.stringify({ theme: item.dataset.theme }) }).catch(() => {});
     renderSettings(); // 刷新选中高亮
   });
-  // 语言切换（18 种）
+  // 语言切换（简体中文 / English）
   $('#lang-picker').addEventListener('click', (e) => {
     const item = e.target.closest('.theme-item');
     if (!item) return;
@@ -162,6 +194,10 @@ function bindGlobalEvents() {
   });
   // 语言变化后重绘当前页
   document.addEventListener('langchange', () => route());
+  // Esc 关闭插件详情抽屉（键盘用户不必去右下角找 ✕）
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#drawer').classList.contains('hidden')) closeDrawer();
+  });
   // 保存监听端口（重启生效）
   $('#btn-save-port').addEventListener('click', async () => {
     const p = parseInt($('#listen-port').value, 10);
@@ -287,23 +323,29 @@ function route() {
 window.addEventListener('hashchange', route);
 
 /* ============================================================
-   插件页面嵌入（iframe + 冷启动遮罩）
+   插件页面嵌入（先确保进程就绪，再切换 iframe）
    ============================================================ */
 let frameTimer = null;
 
-function openPlugin(name, pluginPath) {
+async function openPlugin(name, pluginPath) {
   const frame = $('#plugin-frame');
   const overlay = $('#loading-overlay');
   const txt = $('#loading-text');
-  // 显示「冷启动」遮罩，等待反向代理拉起插件进程
-  txt.textContent = '正在冷启动插件「' + name + '」…（首次约 1-2 秒）';
   overlay.classList.remove('hidden');
   clearTimeout(frameTimer);
-  // 若超过 12 秒仍未就绪，提示错误（插件可能启动失败）
+  txt.textContent = '正在启动插件「' + name + '」…（首次约 1-2 秒）';
+  // 先显式拉起插件：失败时能拿到后端的真实原因（例如「启动超时：<日志尾部>」），
+  // 而不是把一页 502 JSON 塞进 iframe 让用户猜。Start 是幂等的，已在运行时几乎无开销。
+  try {
+    await api('/api/plugins/' + encodeURIComponent(name) + '/start', { method: 'POST' });
+  } catch (e) {
+    txt.textContent = '插件「' + name + '」启动失败：' + e.message;
+    return; // 停在遮罩上，用户能读到原因与下一步
+  }
   frameTimer = setTimeout(() => {
-    txt.textContent = '插件启动超时，请查看插件日志';
+    txt.textContent = '插件页面加载超时，可点侧边栏的 ⚙ 查看该插件日志';
   }, 12000);
-  frame.onload = () => overlay.classList.add('hidden'); // iframe 加载完成即隐藏遮罩
+  frame.onload = () => overlay.classList.add('hidden'); // 页面就绪即隐藏遮罩
   frame.src = '/p/' + encodeURIComponent(name) + (pluginPath.startsWith('/') ? pluginPath : '/' + pluginPath);
 }
 
@@ -406,8 +448,7 @@ async function renderOverview() {
   try {
     const [st, pl] = await Promise.all([api('/api/status'), api('/api/plugins')]);
     $('#ov-version').textContent = 'v' + st.version;
-    const up = st.uptime_seconds || 0;
-    $('#ov-uptime').textContent = Math.floor(up / 3600) + ' 小时 ' + Math.floor(up % 3600 / 60) + ' 分';
+    $('#ov-uptime').textContent = humanDuration(st.uptime_seconds);
     $('#ov-plugins').textContent = st.plugins_installed + ' 个（' + st.plugins_running + ' 运行中）';
     $('#ov-home').textContent = st.home;
     $('#ov-listen').textContent = st.listen_addr;
@@ -422,9 +463,11 @@ async function renderOverview() {
       row.className = 'kv';
       const firstMenu = p.menus && p.menus.length ? esc((p.menus[0].icon || '🧩') + ' ' + p.title) : esc('🧩 ' + p.title);
       const run = p.status.running;
+      // 「已接管」= 核心重启后复用的既有进程；标出来运维才知道重启面板没把插件一起重启
+      const adopted = run && p.status.adopted ? ' <span class="badge">' + t('adopted') + '</span>' : '';
       row.innerHTML = `
         <span class="k">${firstMenu} <span class="muted">(${esc(p.name)})</span></span>
-        <span>${run ? '<span class="badge badge-ok">' + t('running') + '</span>' : '<span class="badge">' + t('stopped') + '</span>'}
+        <span>${run ? '<span class="badge badge-ok">' + t('running') + '</span>' : '<span class="badge">' + t('stopped') + '</span>'}${adopted}
         ${p.menus && p.menus.length ? `<button class="btn btn-ghost btn-sm" data-open="${esc(p.name)}">${t('open')}</button>` : ''}
         <button class="btn btn-ghost btn-sm" data-manage="${esc(p.name)}">${t('manage')}</button></span>`;
       box.appendChild(row);
@@ -488,7 +531,7 @@ async function renderSettings() {
       el.innerHTML = `<span class="sw" data-c="${t.id}"></span>${t.label}`;
       picker.appendChild(el);
     });
-    // 语言选择器（18 种）
+    // 语言选择器
     const langPicker = $('#lang-picker');
     langPicker.innerHTML = '';
     I18N_LANGS.forEach(l => {
@@ -596,9 +639,7 @@ async function renderAbout() {
     $('#about-version').textContent = 'v' + st.version;
     $('#about-home').textContent = st.home;
     $('#about-listen').textContent = st.listen_addr;
-    const up = st.uptime_seconds || 0;
-    const h = Math.floor(up / 3600), m = Math.floor(up % 3600 / 60);
-    $('#about-uptime').textContent = h + ' 小时 ' + m + ' 分钟';
+    $('#about-uptime').textContent = humanDuration(st.uptime_seconds);
   } catch { /* 忽略 */ }
 }
 

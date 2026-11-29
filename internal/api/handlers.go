@@ -17,6 +17,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -61,13 +62,74 @@ func (p *setupProgress) snapshot() map[string]any {
 	}
 }
 
+// active 表示「初始化已开始且尚未被进程重启重置」：进行中、刚完成、失败待处理都算。
+//
+// 为什么需要这个判断：初始化第一步就是建号，建号成功的一瞬间 HasAdmin 就变成真，
+// 而 setupAuth 对「已初始化」的请求一律拒绝。于是紧接着的进度轮询会被 400 打回，
+// 前端只能看到「正在安装…」永远不动，也永远等不到跳转登录页的那一刻。
+func (p *setupProgress) active() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.running || p.complete || p.errMsg != ""
+}
+
 // handleSetupState 返回面板是否已完成初始化。
 func (s *Server) handleSetupState(w http.ResponseWriter, r *http.Request) {
 	configured, _ := s.db.HasAdmin()
-	writeJSON(w, http.StatusOK, map[string]any{"configured": configured})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"configured":   configured,
+		"need_token":   !configured, // 未初始化时向导必须携带令牌
+		"token_source": "etc/.env 中的 PANEL_SETUP_TOKEN（启动日志亦会打印一次）",
+	})
+}
+
+// handleSetupVerify 校验向导令牌并签发「向导通行证」cookie。
+// 这是初始化阶段唯一的凭据入口：令牌错即返回 401，且带失败锁定防爆破。
+func (s *Server) handleSetupVerify(w http.ResponseWriter, r *http.Request) {
+	if configured, _ := s.db.HasAdmin(); configured {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板已初始化"})
+		return
+	}
+	key := "setup|" + clientIP(r)
+	if rem := s.setupGrd.remaining(key); rem > 0 {
+		writeJSON(w, http.StatusLocked, map[string]string{
+			"error": fmt.Sprintf("令牌校验失败次数过多，请 %d 分钟后再试", int(rem.Minutes())+1),
+		})
+		return
+	}
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		return
+	}
+	tok := s.currentSetupToken()
+	got := strings.TrimSpace(req.Token)
+	if tok == "" || len(got) != len(tok) || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
+		s.setupGrd.recordFail(key, 10, 5)
+		s.log.Warn("初始化令牌校验失败", "ip", clientIP(r))
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "初始化令牌不正确"})
+		return
+	}
+	s.setupGrd.reset(key)
+	// 通行证：HMAC 派生值，HttpOnly；有效期 2 小时，足够走完向导
+	http.SetCookie(w, &http.Cookie{
+		Name: setupCookieName, Value: s.setupCookieValue(),
+		Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		MaxAge: int(setupCookieTTL / time.Second),
+		Secure: s.cookieSecure(r),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// cookieSecure 判断当前请求是否经由 HTTPS（直连 TLS 或受信反代透传）。
+func (s *Server) cookieSecure(r *http.Request) bool {
+	return r.TLS != nil || (s.cfg.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
 }
 
 // handleSetupStart 启动初始化：异步创建管理员并批量安装所选插件。
+// 访问控制由 setupAuth 中间件负责（必须持有向导通行证）。
 func (s *Server) handleSetupStart(w http.ResponseWriter, r *http.Request) {
 	configured, _ := s.db.HasAdmin()
 	if configured {
@@ -147,6 +209,10 @@ func (s *Server) runSetup(username, password string, pluginNames []string) {
 	s.prog.complete = true
 	s.prog.current = "完成"
 	s.prog.mu.Unlock()
+
+	// 初始化完成：向导令牌用毕即焚（内存 + etc/.env 同步清空），
+	// 避免遗留一枚长期有效的“建号凭证”。
+	s.clearSetupToken()
 }
 
 // handleSetupStatus 返回初始化进度（前端进度条轮询）。
@@ -201,27 +267,58 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 登录失败锁定策略（设置页可调）
 	failLimit, lockMin := s.securityPolicy()
 
-	// 锁定检查
-	if rem := s.guard.remaining(req.Username); rem > 0 {
+	// 锁定键：既按「IP|用户名」精确锁定（防定向爆破某账号），
+	// 也按「IP」总量锁定（防单机喷洒用户名绕过前者）。
+	// 若只按用户名计数，任何人都能用固定用户名把管理员永久锁在门外（拒绝服务），
+	// 且海量随机用户名会撑爆计数表。
+	ip := clientIP(r)
+	lockKey := ip + "|" + strings.ToLower(strings.TrimSpace(req.Username))
+	ipKey := "ip|" + ip
+	if rem := s.guard.remaining(lockKey); rem > 0 {
 		writeJSON(w, http.StatusLocked, map[string]string{
 			"error": fmt.Sprintf("登录失败次数过多，账号已锁定，请 %d 分钟后再试", int(rem.Minutes())+1),
 		})
 		return
 	}
+	if rem := s.guard.remaining(ipKey); rem > 0 {
+		writeJSON(w, http.StatusLocked, map[string]string{
+			"error": fmt.Sprintf("该来源登录失败次数过多，请 %d 分钟后再试", int(rem.Minutes())+1),
+		})
+		return
+	}
+
+	recordFailure := func() {
+		// 两条计数都必须无条件写入。
+		// 旧实现只在「单账号达到上限」时才补记 IP 桶，于是攻击者用海量随机用户名喷洒，
+		// 每个键都到不了上限，IP 桶永远不增长——恰好绕开了限流，还让每次尝试都消耗
+		// 一次等价的 PBKDF2 算力（DummyVerify），等于给攻击者送了一个放大器。
+		_, _ = s.guard.recordFail(lockKey, failLimit, lockMin)
+		_, _ = s.guard.recordFail(ipKey, failLimit, lockMin)
+	}
 
 	u, err := s.db.GetUserByName(req.Username)
-	if err != nil || !auth.VerifyPassword(req.Password, u.Salt, u.PasswordHash) {
-		locked, _ := s.guard.recordFail(req.Username, failLimit, lockMin)
+	if err != nil {
+		// 用户不存在时也消耗一次等价算力（约 60 万次 PBKDF2），
+		// 使响应耗时与「密码错误」一致，消除用户名枚举的时序侧信道。
+		auth.DummyVerify()
+		recordFailure()
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
+		return
+	}
+	if !auth.VerifyPassword(req.Password, u.Salt, u.PasswordHash) {
+		locked, _ := s.guard.recordFail(lockKey, failLimit, lockMin)
+		_, _ = s.guard.recordFail(ipKey, failLimit, lockMin)
 		if locked {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{
-				"error": fmt.Sprintf("密码错误次数过多，账号已锁定 %d 分钟", lockMin),
+				"error": fmt.Sprintf("密码错误次数过多，该账号已锁定 %d 分钟（可用其他来源或等待自动解锁）", lockMin),
 			})
 			return
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
 		return
 	}
-	s.guard.reset(req.Username)
+	s.guard.reset(lockKey)
+	s.guard.reset(ipKey)
 
 	// 旧格式哈希（低迭代次数）登录成功后自动升级到当前参数，用户无感知
 	if auth.NeedsRehash(u.Salt) {
@@ -238,9 +335,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 签发会话：令牌 + 数据库持久化记录（可列表/强制下线）
-	sess := auth.NewSession(u.ID, u.Username, ttl)
-	token := sess.Token([]byte(s.cfg.JWTSecret))
-	_ = s.db.CreateSession(db.Session{
+	sess, err := auth.NewSession(u.ID, u.Username, ttl)
+	if err != nil {
+		s.log.Error("生成会话失败", "username", u.Username, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成登录状态失败，请重试"})
+		return
+	}
+	token, err := sess.Token([]byte(s.cfg.JWTSecret))
+	if err != nil {
+		s.log.Error("签发会话令牌失败", "username", u.Username, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "生成登录状态失败，请重试"})
+		return
+	}
+	// 会话记录必须落库成功：鉴权中间件会回查该记录，
+	// 若此处静默失败，用户会看到「登录成功」紧接着「会话已失效」的怪象。
+	if err := s.db.CreateSession(db.Session{
 		TokenHash: sha256Hex(token),
 		JTI:       sess.JTI,
 		Username:  u.Username,
@@ -249,7 +358,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: db.Now(),
 		ExpiresAt: time.Unix(sess.Exp, 0).Format(time.RFC3339),
 		API:       req.API,
-	})
+	}); err != nil {
+		s.log.Error("写入会话记录失败", "username", u.Username, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "登录状态保存失败，请检查磁盘空间与权限"})
+		return
+	}
 	_ = s.db.UpdateLastLogin(u.Username)
 
 	// 单账号单会话：新登录立即踢掉该账号的其他会话（API 会话不参与互踢）
@@ -262,10 +375,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 普通登录 = 会话级 cookie（关浏览器失效）；记住我 = 30 天持久 cookie
 	// 经 TLS 或受信反代（PANEL_TRUST_PROXY=1）透传的 HTTPS 时标记 Secure；
 	// 直连模式不信任客户端伪造的 X-Forwarded-Proto（明文 HTTP 下不设 Secure，避免登录失效）
-	secure := r.TLS != nil || (s.cfg.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
 	cookie := &http.Cookie{
 		Name: auth.CookieName, Value: token,
-		Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: secure,
+		Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.cookieSecure(r),
 	}
 	if req.Remember {
 		cookie.MaxAge = 30 * 24 * 3600
@@ -296,18 +408,24 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 // handleStatus 返回核心运行状态（版本、路径、插件统计等）。
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	records, _ := s.db.ListPlugins()
-	running := 0
+	names := make([]string, 0, len(records))
 	for _, p := range records {
-		if s.mgr.Status(p.Name).Running {
+		names = append(names, p.Name)
+	}
+	// 一次性取全部状态快照：逐个 Status 会反复加解锁（插件多时既是 O(N²) 也是锁竞争）
+	statuses := s.mgr.StatusAll(names)
+	running := 0
+	for _, st := range statuses {
+		if st.Running {
 			running++
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":              config.Version,
 		"home":                 s.cfg.Home,
-		"listen_addr":          s.cfg.ListenAddr,
+		"listen_addr":          s.ListenAddr(),
 		"uptime_seconds":       int(time.Since(s.start).Seconds()),
-		"idle_timeout_minutes": int(s.cfg.IdleTimeout.Minutes()),
+		"idle_timeout_minutes": int(s.IdleTimeout().Minutes()),
 		"plugins_installed":    len(records),
 		"plugins_running":      running,
 	})
@@ -388,7 +506,7 @@ func (s *Server) handlePluginKeepalive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
 		return
 	}
-	if _, installed, _ := s.db.GetPlugin(name); !installed {
+	if _, installed := s.db.GetPlugin(name); !installed {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "插件未安装"})
 		return
 	}
@@ -401,21 +519,30 @@ func (s *Server) handlePluginKeepalive(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePluginLog 返回指定插件的进程日志（logs/plugins/<name>.log）。
+// name 来自路径参数，必须先过白名单校验，否则 %2e%2e%2f 之类可穿出插件日志目录。
 func (s *Server) handlePluginLog(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if !plugins.ValidName(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "插件名不合法"})
+		return
+	}
+	if _, installed := s.db.GetPlugin(name); !installed {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "插件未安装"})
+		return
+	}
 	path := filepath.Join(s.cfg.Home, "logs", "plugins", name+".log")
-	data, err := os.ReadFile(path)
+	tail, err := plugins.TailFile(path, 400, 512<<10)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]string{"log": ""})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"log": string(data)})
+	writeJSON(w, http.StatusOK, map[string]string{"log": tail})
 }
 
 // handlePluginDelete 卸载插件：停止进程 → 删除目录 → 删除数据库记录。
 func (s *Server) handlePluginDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if _, installed, _ := s.db.GetPlugin(name); !installed {
+	if _, installed := s.db.GetPlugin(name); !installed {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "插件未安装"})
 		return
 	}
@@ -432,11 +559,21 @@ func (s *Server) handlePluginDelete(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 商城 ----------
 
-// handleStoreList 返回商城插件目录（未初始化时对初始化向导开放）。
+// handleStoreList 返回商城插件目录。
+// 已初始化：须登录；未初始化：须持有向导通行证（否则向导页之外也能探到插件清单）。
 func (s *Server) handleStoreList(w http.ResponseWriter, r *http.Request) {
-	configured, _ := s.db.HasAdmin()
-	if configured && !s.loggedIn(r) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+	configured, err := s.db.HasAdmin()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取初始化状态失败"})
+		return
+	}
+	if configured {
+		if !s.loggedIn(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+			return
+		}
+	} else if !s.setupCookieValid(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "需要初始化令牌"})
 		return
 	}
 	items, err := plugins.ListCatalog(embed.Plugins)
@@ -445,7 +582,7 @@ func (s *Server) handleStoreList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range items {
-		_, installed, _ := s.db.GetPlugin(items[i].Name)
+		_, installed := s.db.GetPlugin(items[i].Name)
 		items[i].Installed = installed
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"store": items})
@@ -469,7 +606,7 @@ func (s *Server) handleStoreInstall(w http.ResponseWriter, r *http.Request) {
 
 // handleSettingsGet 返回面板设置与端口映射表。
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
-	idleMin := int(s.cfg.IdleTimeout.Minutes())
+	idleMin := int(s.IdleTimeout().Minutes())
 	if v, ok := s.db.GetSetting("idle_timeout_minutes"); ok {
 		if n, err := strconv.Atoi(v); err == nil {
 			idleMin = n
@@ -490,7 +627,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":              config.Version,
 		"home":                 s.cfg.Home,
-		"listen_addr":          s.cfg.ListenAddr,
+		"listen_addr":          s.ListenAddr(),
 		"idle_timeout_minutes": idleMin,
 		"theme":                theme,
 		"lang":                 lang,
@@ -522,9 +659,13 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d := time.Duration(req.IdleTimeoutMinutes) * time.Minute
-		s.cfg.IdleTimeout = d
+		// 先落盘再改内存：写盘失败时若已改内存，用户会看到「设置成功」但重启后复原
+		if err := s.db.SetSetting("idle_timeout_minutes", strconv.Itoa(req.IdleTimeoutMinutes)); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存空闲退出时间失败: " + err.Error()})
+			return
+		}
+		s.setIdleTimeout(d)
 		s.mgr.SetIdle(d)
-		_ = s.db.SetSetting("idle_timeout_minutes", strconv.Itoa(req.IdleTimeoutMinutes))
 		changed = true
 	}
 
@@ -533,7 +674,10 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未知主题: " + req.Theme})
 			return
 		}
-		_ = s.db.SetSetting("theme", req.Theme)
+		if err := s.db.SetSetting("theme", req.Theme); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存主题失败: " + err.Error()})
+			return
+		}
 		changed = true
 	}
 
@@ -542,7 +686,10 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "语言标识过长"})
 			return
 		}
-		_ = s.db.SetSetting("lang", req.Lang)
+		if err := s.db.SetSetting("lang", req.Lang); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存语言失败: " + err.Error()})
+			return
+		}
 		changed = true
 	}
 
@@ -556,7 +703,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		// 保留原监听地址的 host 部分（含空 host = 全部网卡 IPv4+IPv6 双栈），
 		// 只替换端口，避免把双栈 :8787 静默改成 IPv4-only 的 0.0.0.0:PORT
 		host := ""
-		if h, _, err := net.SplitHostPort(s.cfg.ListenAddr); err == nil {
+		if h, _, err := net.SplitHostPort(s.ListenAddr()); err == nil {
 			host = h
 		}
 		newAddr := net.JoinHostPort(host, strconv.Itoa(req.ListenPort))
@@ -564,7 +711,7 @@ func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "写入配置失败: " + err.Error()})
 			return
 		}
-		s.cfg.ListenAddr = newAddr
+		s.setListenAddr(newAddr)
 		needRestart = true
 		changed = true
 	}
