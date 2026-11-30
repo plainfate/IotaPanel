@@ -187,12 +187,41 @@ func extractPlugin(emb fs.FS, base, target, name string) error {
 	return nil
 }
 
-// Uninstall 停止并删除插件目录。
+// Uninstall 停止插件进程并删除插件目录。
+//
+// 为什么要等进程真的退出再删：Stop 只是「发出终止信号 + 最多等 3 秒」，
+// 而 Windows 上正在运行的 .exe 会被系统锁定，进程没完全退出前 RemoveAll 必然
+// 报 "Access is denied"——结果就是数据库记录删了、目录却留在磁盘上，
+// 用户重装同名插件时会命中残留目录。这里显式轮询进程存活，并给删除留几次重试。
 func (m *Manager) Uninstall(name string) error {
+	m.mu.Lock()
+	rt := m.runtimes[name]
+	m.mu.Unlock()
+
 	_ = m.Stop(name)
-	dir := filepath.Join(m.Home, "plugins", name)
-	if err := os.RemoveAll(dir); err != nil {
-		return err
+
+	if rt != nil && rt.pid > 0 {
+		waitProcessGone(rt.pid, 5*time.Second)
 	}
-	return nil
+
+	dir := filepath.Join(m.Home, "plugins", name)
+	var err error
+	for i := 0; i < 10; i++ {
+		if err = os.RemoveAll(dir); err == nil {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return err
+}
+
+// waitProcessGone 轮询等待进程退出（最多 d），用于 Windows 上等待文件锁释放。
+func waitProcessGone(pid int, d time.Duration) {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

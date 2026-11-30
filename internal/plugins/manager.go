@@ -576,6 +576,12 @@ func (m *Manager) armIdleLocked(rt *Runtime) {
 	if idle <= 0 {
 		return
 	}
+	// 首次武装时扣除「已经空闲掉的时间」。
+	// 不扣的话，计时器按完整 idle 起跳、到点才发现刚被访问过又顺延一轮，
+	// 最坏情况下「5 分钟空闲退出」会拖成 10 分钟，与设置页的承诺对不上。
+	if since := time.Since(time.Unix(0, rt.lastUse.Load())); since > 0 && since < idle {
+		idle -= since
+	}
 	rt.timer = time.AfterFunc(idle, func() {
 		m.mu.Lock()
 		cur, ok := m.runtimes[rt.name]
@@ -715,6 +721,12 @@ func killProc(rt *Runtime) {
 	}
 	if !sameProcess(rt) {
 		return // 原进程已不存在 / PID 被复用
+	}
+	if runtime.GOOS == "windows" {
+		// Windows 上没有可被捕获的 SIGTERM：Signal(syscall.SIGTERM) 直接报错并被忽略，
+		// 再空等 3 秒优雅窗口纯属浪费（每次 stop / restart / 卸载都白等 3 秒）。
+		_ = proc.Kill()
+		return
 	}
 	_ = proc.Signal(syscall.SIGTERM)
 	for i := 0; i < 30; i++ { // 最多等 3 秒优雅退出
