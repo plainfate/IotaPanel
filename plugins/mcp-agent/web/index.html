@@ -45,8 +45,9 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
     <div class="t">连接地址（HTTP POST，JSON-RPC 2.0）</div>
     <div class="tok"><code id="endpoint">/p/mcp-agent/mcp</code><button class="ghost" onclick="copyText(document.getElementById('endpoint').textContent,'连接地址')">复制</button></div>
     <div class="t" style="margin-top:14px">访问令牌</div>
-    <div class="tok"><code id="token">__TOKEN__</code><button class="ghost" onclick="copyText(tokenValue(),'访问令牌')">复制</button></div>
-    <div class="hint">令牌保存在插件目录的 <code>token</code> 文件（0600），插件日志里不再打印令牌值，只显示文件路径。如需轮换，删除该文件后重启插件。</div>
+    <div class="tok"><code id="token" hidden>__TOKEN__</code><code id="token-masked">••••••••••••••••（默认隐藏）</code><button class="ghost" id="token-btn" onclick="toggleToken()">显示</button><button class="ghost" onclick="copyText(tokenValue(),'访问令牌')">复制</button></div>
+    <div class="hint">令牌默认不渲染在页面上：本页只服务回环对端，点「显示」才展开，避免截图/投屏时被旁读。令牌保存在插件目录的 <code>token</code> 文件（0600），插件日志里不再打印令牌值，只显示文件路径。如需轮换，删除该文件后重启插件。</div>
+    <div class="hint">面板管理员密码不以明文落盘：config.yaml 里只保存 <code>admin_password_enc</code>（AES-256-GCM 密文，密钥由 <code>$PANEL_HOME/etc/.env</code> 的 JWT_SECRET 派生），旧版本留下的明文会在保存或启动时自动迁移。</div>
   </div>
 
   <div class="card">
@@ -84,6 +85,16 @@ input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
 // 令牌只从文本节点读取：脚本里没有任何硬编码的令牌，
 // 因此令牌内容（哪怕是手工填写的怪字符）无法影响脚本解析。
 function tokenValue(){ return document.getElementById('token').textContent.trim(); }
+// 令牌默认 hidden（后端注入的事实不变，只是默认不渲染）：页面被截图/投屏/旁看时不会顺手把
+// Bearer 令牌交代出去，需要的人点一下「显示」。复制与示例都从同一个节点取值，不会取到占位符。
+function tokenShown(){ return !document.getElementById('token').hidden; }
+function toggleToken(){
+  const show = !tokenShown();
+  document.getElementById('token').hidden = !show;
+  document.getElementById('token-masked').hidden = show;
+  document.getElementById('token-btn').textContent = show ? '隐藏' : '显示';
+  renderExample(); // 示例里的 Authorization 跟着一起展开/收起
+}
 const H = () => ({ 'Authorization': 'Bearer ' + tokenValue() });
 let dirty = false;
 // 保存时要把未在本页编辑的字段原样带回：后端按整份配置覆盖写盘，
@@ -129,13 +140,15 @@ function renderState(){
 function renderExample(){
   const url = location.origin + '/p/mcp-agent/mcp';
   document.getElementById('endpoint').textContent = url;
+  // 令牌未展开时示例里也不出现明文：否则「默认隐藏」形同虚设
+  const authValue = tokenShown() ? tokenValue() : '<点上方「显示」后自动填入>';
   // 用 textContent 写入：令牌/地址不会被当作 HTML 解析
   document.getElementById('example').textContent = JSON.stringify({
     mcpServers: {
       iotapanel: {
         type: 'http',
         url: url,
-        headers: { Authorization: 'Bearer ' + tokenValue() }
+        headers: { Authorization: 'Bearer ' + authValue }
       }
     }
   }, null, 2);

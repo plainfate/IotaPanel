@@ -17,8 +17,10 @@
 package db
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -166,4 +168,49 @@ func TestBackupFallbackAndTmpCleanup(t *testing.T) {
 	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
 		t.Fatal(".tmp should be removed on Open")
 	}
+}
+
+// TestSaveThenDirSync 守「save 成功后：文件内容正确，且父目录 fsync 不报错」。
+// 目录 fsync 是 rename 之后把目录项也刷盘的那一步：缺了它，掉电后可能出现
+// 「新数据写好了，但 panel.json 这个名字指回旧文件/不存在」。
+func TestSaveThenDirSync(t *testing.T) {
+	home := t.TempDir()
+	d, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CreateUser(User{Username: "admin", PasswordHash: "h", Salt: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	// 保存的内容必须立刻能从磁盘读回（而不是只在内存里）
+	dataPath := filepath.Join(home, "data", "panel.json")
+	raw, err := os.ReadFile(dataPath)
+	if err != nil {
+		t.Fatalf("save 之后应能读到 panel.json: %v", err)
+	}
+	var st storeData
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatalf("panel.json 不是合法 JSON: %v", err)
+	}
+	if len(st.Users) != 1 || st.Users[0].Username != "admin" || st.Users[0].PasswordHash != "h" {
+		t.Fatalf("落盘内容不正确: %+v", st.Users)
+	}
+	// .tmp 应已被 rename 掉，不留残骸
+	if _, err := os.Stat(dataPath + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("save 之后不应残留 .tmp: %v", err)
+	}
+
+	// 父目录 fsync：Unix 下真的 open+Sync 目录，必须成功
+	if err := syncDir(filepath.Dir(dataPath)); err != nil {
+		t.Fatalf("syncDir(数据目录) 报错: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		// 反向确认 syncDir 不是在空转：不存在的目录必须报错
+		// （Windows 版是显式空实现，这条断言只在 Unix 上成立）
+		if err := syncDir(filepath.Join(home, "data", "does-not-exist")); err == nil {
+			t.Fatal("syncDir 对不存在的目录应报错，说明它确实打开了目录")
+		}
+	}
+
+	d.Close()
 }

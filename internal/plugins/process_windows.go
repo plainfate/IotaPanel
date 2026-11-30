@@ -18,7 +18,12 @@
 
 package plugins
 
-import "syscall"
+import (
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unsafe"
+)
 
 // stillActive 对应 Windows 的 STILL_ACTIVE 退出码（进程仍在运行）。
 const stillActive = 259
@@ -27,6 +32,11 @@ const stillActive = 259
 const (
 	processQueryLimitedInformation = 0x1000
 	processQueryInformation        = 0x0400
+)
+
+var (
+	modkernel32                    = syscall.NewLazyDLL("kernel32.dll")
+	procQueryFullProcessImageNameW = modkernel32.NewProc("QueryFullProcessImageNameW")
 )
 
 // openProcess 打开进程句柄（只用于查询，不请求写权限）。
@@ -76,11 +86,44 @@ func procStartTick(pid int) (uint64, bool) {
 	return uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime), true
 }
 
-// ownsPlugin 判断 pid 是否就是 pluginDir 下的插件程序。
+// procImagePath 取进程映像的完整路径（kernel32!QueryFullProcessImageNameW）。
+// 失败返回空串——调用方必须把它当作「无法确认」处理，而不是当作匹配。
+func procImagePath(pid int) string {
+	h, err := openProcess(pid)
+	if err != nil {
+		return ""
+	}
+	defer syscall.CloseHandle(h)
+
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	r, _, _ := procQueryFullProcessImageNameW.Call(
+		uintptr(h), 0,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&size)),
+	)
+	if r == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:size])
+}
+
+// ownsPlugin 判断 pid 对应的进程是否真的就是 pluginDir 下的插件程序。
 //
-// Windows 上取进程映像路径需要 QueryFullProcessImageName，syscall 包未直接暴露，
-// 这里退化为「PID 存活 + 端口在监听」的判断；该退化在注释与文档中写明，
-// 不假装做到了与 unix 同等的校验强度。
+// 为什么需要：核心重启后只凭 port-map.json 里的「端口在监听 + PID 存活」认领残留进程，
+// 而 PID 会被系统回收。认领错了的后果是把用户请求代理到一个毫不相干的进程上
+// （例如另一个服务），既泄露数据也难以排查。旧实现只判存活，等于没校验。
+//
+// 取不到映像路径时返回 false（拒绝认领）：宁可把一个插件重新冷启动，
+// 也不要把流量交给一个身份不明的进程。
 func ownsPlugin(pid int, pluginDir string) bool {
-	return processAlive(pid)
+	exe := procImagePath(pid)
+	if exe == "" {
+		return false
+	}
+	rel, err := filepath.Rel(pluginDir, exe)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

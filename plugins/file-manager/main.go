@@ -147,6 +147,9 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 //  2. filepath.Rel 校验结果仍在根目录之内；
 //  3. 解析符号链接后再校验一次——否则根目录内的一个软链就能读写根外任意文件，
 //     FM_ROOT 形同虚设。目标尚不存在时（新建文件）改校验其父目录。
+//
+// 只读路径用它的返回值即可；破坏性操作（删除/重命名/复制/移动/写入）必须在执行前
+// 再过一次 verifyWithin——这里校验完到真正动盘之间，路径仍可能被换成根外软链。
 func resolve(p string) (string, error) {
 	if p == "" {
 		p = string(filepath.Separator)
@@ -155,13 +158,9 @@ func resolve(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rootAbs, err := filepath.Abs(root)
+	realRootPath, err := realRoot()
 	if err != nil {
 		return "", err
-	}
-	realRoot := rootAbs
-	if r, err := filepath.EvalSymlinks(rootAbs); err == nil {
-		realRoot = r
 	}
 	// 目标存在则解析自身；不存在则解析父目录，再拼回文件名
 	real := abs
@@ -170,10 +169,81 @@ func resolve(p string) (string, error) {
 	} else if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
 		real = filepath.Join(r, filepath.Base(abs))
 	}
-	if !within(realRoot, real) {
+	if !within(realRootPath, real) {
 		return "", errOutOfRange
 	}
 	return abs, nil
+}
+
+// realRoot 返回根目录解析符号链接后的真实路径（FM_ROOT 自身也可能是一个软链）。
+func realRoot() (string, error) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		return r, nil
+	}
+	return rootAbs, nil
+}
+
+// realPath 解析 p 的真实路径：已存在的部分逐层解析符号链接，尚不存在的尾部原样拼接。
+//
+// 为什么不能只用 EvalSymlinks：新建文件/目录时目标本身还不存在，EvalSymlinks 直接报
+// ErrNotExist，调用方只能退化成「不校验」——那正是越界的入口。
+func realPath(p string) (string, error) {
+	cur := filepath.Clean(p)
+	tail := ""
+	for {
+		r, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			if tail == "" {
+				return r, nil
+			}
+			return filepath.Join(r, tail), nil
+		}
+		// 权限不足之类的错误不能当作「不存在」而放行
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			// 一路退到卷根仍解析不出来，按越界处理（失败即拒）
+			return "", errOutOfRange
+		}
+		tail = filepath.Join(filepath.Base(cur), tail)
+		cur = parent
+	}
+}
+
+// verifyWithin 在真正动盘之前再确认一次路径仍在根目录内，并返回「可直接落盘的真实路径」。
+//
+// 为什么 resolve 之后还要再查一次：resolve 与真正的 RemoveAll/Rename/写入之间存在时间差，
+// 攻击者（或并发脚本）可以在这段时间把根内某一层目录换成指向根外的符号链接（TOCTOU），
+// 此时 resolve 返回的 abs 字符串「看起来」仍在根内，但内核会顺着链接打到根外。
+// 这里重新解析父目录的真实路径并把操作落到真实路径上，不再使用可能过期的 abs。
+//
+// 末级分量单独处理：操作对象是目录项本身（删除/重命名一个链接只动链接、不动目标），
+// 但如果该链接指向根外则直接拒绝——与 resolve 对软链的口径保持一致。
+func verifyWithin(p string) (string, error) {
+	rr, err := realRoot()
+	if err != nil {
+		return "", err
+	}
+	parent, err := realPath(filepath.Dir(p))
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(parent, filepath.Base(p))
+	if !within(rr, target) {
+		return "", errOutOfRange
+	}
+	if fi, lerr := os.Lstat(target); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if real, rerr := filepath.EvalSymlinks(target); rerr == nil && !within(rr, real) {
+			return "", errOutOfRange
+		}
+	}
+	return target, nil
 }
 
 // within 判断 target 是否位于 root 之内（含相等）。
@@ -246,6 +316,11 @@ func handleList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// 列举同样用真实路径：否则 resolve 之后被换成根外软链，会把根外目录列出来
+	if dir, err = verifyWithin(dir); err != nil {
+		writeErr(w, err)
+		return
+	}
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		writeErr(w, err)
@@ -291,7 +366,13 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	info, err := os.Stat(p)
+	// 用重新解析过的真实路径读：resolve 的结果只是「字符串上」在根内
+	target, err := verifyWithin(p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	info, err := os.Stat(target)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -304,7 +385,7 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, fmt.Errorf("文件过大（超过 %dMB），请使用下载", maxEditSize>>20))
 		return
 	}
-	data, err := os.ReadFile(p)
+	data, err := os.ReadFile(target)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -344,12 +425,18 @@ func handleWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errors.New("目标是目录，无法写入"))
 		return
 	}
+	// 写入是破坏性操作：resolve 到落盘之间路径可能被换成根外软链，这里再校验一次
+	target, err := verifyWithin(p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	// 只保留 rwx 位：避免把 SUID/SGID 位一路复制下去（提权面）
 	mode := os.FileMode(0o644)
-	if info, err := os.Stat(p); err == nil {
+	if info, err := os.Stat(target); err == nil {
 		mode = info.Mode().Perm()
 	}
-	if err := writeFileAtomic(p, []byte(req.Content), mode); err != nil {
+	if err := writeFileAtomic(target, []byte(req.Content), mode); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -397,7 +484,12 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	f, err := os.Open(p)
+	target, err := verifyWithin(p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	f, err := os.Open(target)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -414,9 +506,9 @@ func handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	// RFC 5987：filename* 用 UTF-8 百分号编码，中文名在主流浏览器均正常
 	w.Header().Set("Content-Disposition",
-		fmt.Sprintf("attachment; filename*=UTF-8''%s", urlEncode(filepath.Base(p))))
+		fmt.Sprintf("attachment; filename*=UTF-8''%s", urlEncode(filepath.Base(target))))
 	// ServeContent 自动处理 Range（断点续传）与 If-Modified-Since
-	http.ServeContent(w, r, filepath.Base(p), info.ModTime(), f)
+	http.ServeContent(w, r, filepath.Base(target), info.ModTime(), f)
 }
 
 // POST /api/upload  multipart 流式上传（字段 path=目标目录，file=文件内容，可多文件）
@@ -459,6 +551,12 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		dir, err := resolve(target)
 		if err != nil {
+			part.Close()
+			writeErr(w, err)
+			return
+		}
+		// 上传会在这目录里建临时文件并改名，属于写入：落盘前用真实路径再校验一次
+		if dir, err = verifyWithin(dir); err != nil {
 			part.Close()
 			writeErr(w, err)
 			return
@@ -531,6 +629,10 @@ func handleMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if p, err = verifyWithin(p); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if err := os.MkdirAll(p, 0o755); err != nil {
 		writeErr(w, err)
 		return
@@ -561,7 +663,17 @@ func handleRename(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errors.New("不能重命名根目录"))
 		return
 	}
-	if err := os.Rename(p, filepath.Join(filepath.Dir(p), req.NewName)); err != nil {
+	// 源与目标都要复核：源被换成根外软链则读取越界，目标目录被换则写入越界
+	if p, err = verifyWithin(p); err != nil {
+		writeErr(w, err)
+		return
+	}
+	dst, err := verifyWithin(filepath.Join(filepath.Dir(p), req.NewName))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := os.Rename(p, dst); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -586,6 +698,11 @@ func handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, errors.New("不能删除根目录"))
 		return
 	}
+	// 最后一道闸：用真实路径再确认仍在根内，避免 resolve 之后被换成根外软链
+	if p, err = verifyWithin(p); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if err := os.RemoveAll(p); err != nil {
 		writeErr(w, err)
 		return
@@ -606,6 +723,10 @@ func handleDeleteAll(w http.ResponseWriter, r *http.Request) {
 	for _, rel := range req.Paths {
 		p, err := resolve(rel)
 		if err != nil || isRoot(p) {
+			failed = append(failed, rel)
+			continue
+		}
+		if p, err = verifyWithin(p); err != nil {
 			failed = append(failed, rel)
 			continue
 		}
@@ -651,14 +772,25 @@ func doTransfer(w http.ResponseWriter, r *http.Request, move bool) {
 		writeErr(w, err)
 		return
 	}
+	if dest, err = verifyWithin(dest); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if st, err := os.Stat(dest); err != nil || !st.IsDir() {
 		writeErr(w, errors.New("目标目录不存在"))
 		return
 	}
-	done, failed := []string{}, []string{}
+	done, failed, skipped := []string{}, []string{}, []string{}
 	for _, rel := range req.Paths {
 		src, err := resolve(rel)
 		if err != nil || isRoot(src) {
+			failed = append(failed, rel)
+			continue
+		}
+		// 复制/移动全程都在这两个路径上做真实的读写与删除，落盘前必须复核一次：
+		// resolve 只保证「校验那一刻」在根内，之后目录被换成软链就会把操作带到根外。
+		if src, err = verifyWithin(src); err != nil {
+			log.Printf("[file-manager] 源路径复核不通过 %s: %v", rel, err)
 			failed = append(failed, rel)
 			continue
 		}
@@ -667,16 +799,27 @@ func doTransfer(w http.ResponseWriter, r *http.Request, move bool) {
 			failed = append(failed, rel) // 目标即自身
 			continue
 		}
+		if target, err = verifyWithin(target); err != nil {
+			log.Printf("[file-manager] 目标路径复核不通过 %s: %v", target, err)
+			failed = append(failed, rel)
+			continue
+		}
+		var sk []string
 		if move {
 			err = os.Rename(src, target)
 			if err != nil {
 				// 跨设备移动：退化为「复制 + 删除」
-				if err = copyPath(src, target); err == nil {
+				if sk, err = copyPath(src, target); err == nil {
 					err = os.RemoveAll(src)
 				}
 			}
 		} else {
-			err = copyPath(src, target)
+			sk, err = copyPath(src, target)
+		}
+		// 被跳过的符号链接汇总返回给前端：静默跳过会让用户以为链接内容也复制过去了
+		skipped = append(skipped, sk...)
+		if len(sk) > 0 {
+			log.Printf("[file-manager] 跳过 %d 个符号链接（不跟随复制）: %v", len(sk), sk)
 		}
 		if err != nil {
 			action := "复制"
@@ -689,47 +832,71 @@ func doTransfer(w http.ResponseWriter, r *http.Request, move bool) {
 		}
 		done = append(done, rel)
 	}
-	writeJSON(w, map[string]any{"ok": len(failed) == 0, "done": done, "failed": failed})
+	writeJSON(w, map[string]any{"ok": len(failed) == 0, "done": done, "failed": failed, "skipped": skipped})
 }
 
-// copyPath 递归复制文件或目录（保留权限位）。
-func copyPath(src, dst string) error {
-	info, err := os.Stat(src)
+// copyPath 递归复制文件或目录（保留权限位），并把跳过的符号链接汇总返回。
+//
+// 为什么绝不跟随符号链接：根目录里放一个指向 /etc 的软链，跟随复制就等于把系统文件
+// 读出来写进目标目录——FM_ROOT 的读写边界被一条链接整体绕过，且复制结果是一堆普通文件，
+// 用户根本看不出它是链接内容。所以遇到链接只记录、不打开、不复制。
+// （复制链接本身也不合适：目标路径常在不同目录层级，复制出的相对链接会指向别处。）
+func copyPath(src, dst string) (skipped []string, err error) {
+	// 必须用 Lstat：Stat 会跟随链接，看不出这一条本身是不是链接
+	info, err := os.Lstat(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !info.IsDir() {
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		return []string{src}, nil
+	case info.IsDir():
+		// 往下走目录分支
+	case info.Mode().IsRegular():
 		if info.Size() > maxCopyBytes {
-			return fmt.Errorf("文件过大（超过 %dGB）", maxCopyBytes>>30)
+			return nil, fmt.Errorf("文件过大（超过 %dGB）", maxCopyBytes>>30)
 		}
 		if err := copyFile(src, dst, info.Mode().Perm()); err != nil {
-			return err
+			return nil, err
 		}
-		return nil
+		return nil, nil
+	default:
+		// 其余类型一律跳过：Unix 的 FIFO/socket/设备文件（打开 FIFO 会把请求挂死），
+		// 以及 Windows 的 junction 等重解析点——它们的 Lstat 结果既不是目录也不是普通文件
+		// （Go 只在 IO_REPARSE_TAG_SYMLINK 上置 ModeSymlink，junction 看不出来），
+		// 若按文件去复制只会在 io.Copy 阶段报一个莫名的错，不如明确跳过并告知。
+		return []string{src}, nil
 	}
 	if err := os.MkdirAll(dst, info.Mode().Perm()|0o700); err != nil {
-		return err
+		return nil, err
 	}
+	// ReadDir 返回的是 Lstat 语义的条目类型（不跟随链接），递归时再判一次更保险
 	children, err := os.ReadDir(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, c := range children {
-		if err := copyPath(filepath.Join(src, c.Name()), filepath.Join(dst, c.Name())); err != nil {
-			return err
+		sk, err := copyPath(filepath.Join(src, c.Name()), filepath.Join(dst, c.Name()))
+		skipped = append(skipped, sk...)
+		if err != nil {
+			return skipped, err
 		}
 	}
-	return nil
+	return skipped, nil
 }
 
 // copyFile 复制单个文件（流式，内存恒定）。
+//
+// 两端都用 O_NOFOLLOW（Unix 生效，Windows 退化为普通 open，差异见 nofollow_*.go）：
+// copyPath 的 Lstat 与这里的 open 之间仍有时间差，中间被换成指向根外的软链时，
+// 不跟随才能保证「要么复制刚检查的那个文件，要么失败」。
 func copyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
+	in, err := os.OpenFile(src, os.O_RDONLY|oNoFollow, 0)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|oNoFollow, mode)
 	if err != nil {
 		return err
 	}

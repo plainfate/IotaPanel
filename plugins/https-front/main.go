@@ -51,6 +51,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -706,6 +707,10 @@ func buildProxy(cfg *Config) (http.Handler, error) {
 // 只判断 cert.pem 会在「有证书没私钥」或「两者不匹配」时返回不可用的 key 路径，
 // 结果是 TLS 服务必然启动失败，而页面上只看到一句模糊的监听错误。
 // 生成/写盘的任何错误都返回给调用方上报，不再 log.Fatal（那会让配置页一起消失）。
+//
+// 重签条件刻意收窄为「不可解析 / 即将过期 / 完全没有 SAN」：
+// 只要证书带着 SAN，就可能是用户手工替换的正式证书或加了自定义域名的自签证书，
+// 因为「本机 IP 变了」就覆盖它会让用户的证书与已导入的信任一起作废。
 func ensureSelfSigned(dir, domain string) (string, string, error) {
 	certFile := filepath.Join(dir, "cert.pem")
 	keyFile := filepath.Join(dir, "key.pem")
@@ -716,17 +721,27 @@ func ensureSelfSigned(dir, domain string) (string, string, error) {
 			log.Printf("[https-front] 现有自签证书无法解析，重新生成")
 		case time.Until(leaf.NotAfter) <= 24*time.Hour:
 			log.Printf("[https-front] 自签证书已过期或 24 小时内到期（%s），重新生成", leaf.NotAfter.Format("2006-01-02"))
-		case !certCoversAddrs(leaf, wantIPs):
+		case !certHasSAN(leaf):
 			// 旧版本生成的自签证书只有 CN、没有 SAN。现代客户端（Chromium / Node / .NET）
 			// 不再回退到 CN 校验，这种证书即使导入信任库也会报 ERR_CERT_AUTHORITY_INVALID。
-			log.Printf("[https-front] 现有自签证书缺少当前地址的 SAN（旧版生成），重新生成")
+			log.Printf("[https-front] 现有自签证书没有任何 SAN（旧版只写 CN），重新生成")
 		default:
+			// 这里不再因「本机 IP 不在证书里」重签：证书已有 SAN，可能包含用户自定义域名，
+			// 也可能是用户手工换上的正式证书——重签会让已导入的信任瞬间失效。
+			// 换网络导致的地址变化只记一条日志，不覆盖用户证书。
+			if !certCoversAddrs(leaf, wantIPs) {
+				log.Printf("[https-front] 现有证书未覆盖本机当前地址（%v），但证书已有 SAN，保留不重签", wantIPs)
+			}
 			return certFile, keyFile, nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		// 只有「文件还不存在」是正常首次运行；权限不足、内容损坏、公私钥不匹配都要留痕
 		log.Printf("[https-front] 现有自签证书不可用，将重新生成: %v", err)
 	}
+
+	// 重签前先留存旧证书/私钥：用户手工替换过或导入过信任的证书一旦被覆盖就无法找回。
+	// 备份失败不阻断重签（否则证书过期时服务直接起不来），但必须在日志里说清楚。
+	backupCertPair(certFile, keyFile)
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -817,9 +832,58 @@ func selfSignedSANs(domain string) (dns []string, ips []net.IP) {
 	return dedupeStrings(dns), dedupeIPs(ips)
 }
 
-// certCoversAddrs 判断现有证书是否还覆盖本机当前地址。
-// 只认「一个都没覆盖」为需要重签：旧版证书完全没有 SAN 时会被这里判掉，
-// 而本机换 IP 但仍有主机名/回环可用时不会反复重签（每次重签都要用户重新信任，很烦）。
+// certHasSAN 判断证书是否至少带一个 SAN（IP 或 DNS）。
+//
+// 为什么只把「完全没有 SAN」当作重签理由：没有 SAN 的证书在 Chromium/Node/.NET 上
+// 必然被判无效（它们不回退 CN 校验），必须升级；而「有 SAN 但本机地址变了」不足以
+// 说明证书是过期的自签证书——它可能是用户手工换上的正式证书、或加了自定义域名
+// （panel.lan 这类内网名）的自签证书，重签等于把用户的东西删掉。
+func certHasSAN(leaf *x509.Certificate) bool {
+	return leaf != nil && (len(leaf.DNSNames) > 0 || len(leaf.IPAddresses) > 0)
+}
+
+// backupCertPair 在重签前把现有 cert.pem / key.pem 另存为 *.bak-<时间戳>。
+//
+// 只备份存在的文件；失败只记日志不阻断——重签的目的是让 HTTPS 能起来，
+// 因为备份写不进去就放弃重签，等于让过期证书把整个面板挡在外面。
+func backupCertPair(certFile, keyFile string) {
+	for _, src := range []string{certFile, keyFile} {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				log.Printf("[https-front] 备份旧证书失败（%s，继续重签）: %v", filepath.Base(src), err)
+			}
+			continue
+		}
+		dst := certBackupName(src)
+		if err := os.WriteFile(dst, data, 0o600); err != nil {
+			log.Printf("[https-front] 备份旧证书失败（%s → %s，继续重签）: %v",
+				filepath.Base(src), filepath.Base(dst), err)
+			continue
+		}
+		log.Printf("[https-front] 已备份旧证书 %s → %s", filepath.Base(src), filepath.Base(dst))
+	}
+}
+
+// certBackupName 生成 cert.pem.bak-20060102-150405 形式的备份名。
+// 时间戳精确到秒，同一秒内连续重签会加序号后缀，避免把上一份备份又覆盖掉。
+func certBackupName(src string) string {
+	base := src + ".bak-" + time.Now().Format("20060102-150405")
+	name := base
+	// 任何 Stat 错误都当作「这个名字可用」：真正的写入错误交给 os.WriteFile 报出来，
+	// 不在探测阶段死循环。
+	for i := 2; ; i++ {
+		if _, err := os.Stat(name); err != nil {
+			return name
+		}
+		name = base + "-" + strconv.Itoa(i)
+	}
+}
+
+// certCoversAddrs 判断现有证书是否覆盖本机当前地址。
+//
+// 注意：它已不再决定「要不要重签」（见 certHasSAN），只用于启动日志提示与测试断言；
+// 用它当重签条件会让每次换网络都作废用户已导入的信任。
 func certCoversAddrs(leaf *x509.Certificate, want []net.IP) bool {
 	if leaf == nil || len(leaf.IPAddresses) == 0 {
 		return false

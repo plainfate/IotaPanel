@@ -272,7 +272,8 @@ logRequests（访问日志） → securityHeaders（安全响应头） → csrfC
 |---|---|---|
 | POST | `/api/login` `/api/logout` | 登录 / 退出（logout 会按令牌指纹吊销服务端会话） |
 | GET | `/api/status` `/api/me` `/api/log` | 状态 / 当前用户 / 核心日志末尾 |
-| GET/POST | `/api/setup/state` `/api/setup/verify` `/api/setup/start` `/api/setup/status` | 初始化向导；除 `state`/`verify` 外都要「向导通行证 cookie」；`status` 在「初始化进行中/刚结束」时即使已建号也放行（否则前端进度条永远等不到完成） |
+| GET/POST | `/api/setup/state` `/api/setup/verify` `/api/setup/progress` `/api/setup/start` `/api/setup/status` | 初始化向导。`state`/`verify`/`progress` 公开：`progress` 只回 `complete`/`failed` 两个布尔值（不泄露插件名），用于建号后通行证失效时判断「可以跳登录页了」；`start`/`status` 需「向导通行证 cookie」，其中 `status` 的 `current` 字段含插件名，故不对匿名开放 |
+| POST | `/api/system/ack-insecure` | 明文 + 全网卡监听时的「风险已知晓」确认（只写一个标记，登录前可调用） |
 | GET/POST/DELETE | `/api/plugins` `/api/plugins/{name}/start\|stop\|restart\|keepalive\|log` | 插件管理 |
 | POST | `/api/store/{name}/install` `/api/store/install-url` | 安装官方 / URL 插件 |
 | GET/PUT | `/api/settings` `/api/security` | 设置 / 登录安全策略 |
@@ -281,8 +282,11 @@ logRequests（访问日志） → securityHeaders（安全响应头） → csrfC
 | POST/GET/DELETE | `/p/{name}/*` | 插件网关（默认需登录；白名单插件的 `/mcp` 另行判断） |
 
 **免面板登录的特例**（`handlePluginGateway` + `noAuthPlugins`）：只有白名单插件（目前仅 `mcp-agent`）、
-且请求打到 `/p/<name>/mcp`、且方法为 POST/GET/DELETE 时，才跳过面板登录——鉴权交给插件自己的 Bearer 令牌。
-只放行 POST 会让「用 GET 开 SSE 流」的客户端全部 401。
+且请求是 **`POST /p/<name>/mcp`** 时，才跳过面板登录——鉴权交给插件自己的 Bearer 令牌。
+
+> ⚠️ 这里**只放行 POST**，是踩过坑的结论：0.3.15 曾为兼容「用 GET 开 SSE」的客户端放开 GET/DELETE，
+> 而插件的配置页用 `GET /` 通配注册、页面里带着 Bearer 令牌——结果任何人一次未授权 GET 就能读走令牌。
+> 真需要 SSE 的插件事后单独加一条「必须带 Bearer」的 GET 规则，绝不能靠放宽网关来兜。
 
 ### 4.8 前端 `internal/embed/web/`
 
@@ -547,6 +551,9 @@ tar czf my-plugin.tar.gz my-plugin/     # my-plugin/manifest.yaml 必须存在
 | **Windows 卸载报 `Access is denied`** | 0.3.15 前的 bug（进程未退出就删目录），升级即可；现会等进程真正退出并重试删除 |
 | **Windows 上 stop/restart 慢 3 秒** | 0.3.15 前的 bug（空等 SIGTERM 优雅窗口），现在 Windows 直接终止进程 |
 | WebSocket 被拒 | 终端类 WS 需校验 Origin；参考 `plugins/terminal`（还要求网关注入的 `X-Panel-Plugin`） |
+| **复制目录时符号链接没被复制** | 这是安全收紧（0.3.16 起）：递归复制不跟随链接、FIFO/socket/设备文件也会跳过，接口会返回 `skipped` 计数并在界面上提示 |
+| **https-front 自签证书被重签** | 仅当「没有 SAN / 24h 内到期 / 不可解析」时重签，重签前会把旧文件备份成 `cert.pem.bak-<时间戳>`；本机 IP 变化**不会**再触发重签 |
+| **mcp-agent 配置页看不到令牌、密码栏是空的** | 令牌默认折叠（点「显示」才展开）；管理员密码以 AES-GCM 加密存为 `admin_password_enc`，页面上永远不回显明文 |
 
 ### 5.11 安全须知
 

@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash"
+	"html"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -153,10 +154,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/account/sessions/revoke-all", s.auth(s.handleSessionsRevokeAll))
 	mux.HandleFunc("GET /api/security", s.auth(s.handleSecurityGet))
 	mux.HandleFunc("PUT /api/security", s.auth(s.handleSecurityPut))
-	// 初始化向导：state 与 verify 公开（前者只报是否已初始化，后者仅校验令牌），
+	// 初始化向导：state / verify / progress 公开（只报是否已初始化、校验令牌、报是否结束），
 	// 其余一律须持有向导通行证 cookie（见 setupAuth），杜绝“抢先建号夺权”。
 	mux.HandleFunc("GET /api/setup/state", s.handleSetupState)
 	mux.HandleFunc("POST /api/setup/verify", s.handleSetupVerify)
+	mux.HandleFunc("GET /api/setup/progress", s.handleSetupProgress)
 	mux.HandleFunc("POST /api/setup/start", s.setupAuth(s.handleSetupStart))
 	mux.HandleFunc("GET /api/setup/status", s.setupAuth(s.handleSetupStatus))
 	mux.HandleFunc("GET /api/plugins", s.auth(s.handlePluginsList))
@@ -173,6 +175,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.auth(s.handleSettingsPut))
 	mux.HandleFunc("GET /api/log", s.auth(s.handleLog))
 	mux.HandleFunc("POST /api/system/restart", s.auth(s.handleSystemRestart))
+	// 明文全网卡监听的「风险已知晓」确认：登录前就要能点，所以不挂 s.auth；
+	// 它只写一个「已确认」标记，不改任何安全配置，被谁点都无害。
+	mux.HandleFunc("POST /api/system/ack-insecure", s.handleAckInsecure)
 	// 插件网关：/p/<插件名>/* 支持任意方法（GET 页面、POST 插件 API 等）
 	mux.Handle("/p/", http.HandlerFunc(s.handlePluginGateway))
 	mux.HandleFunc("/", s.handleUI)
@@ -190,12 +195,13 @@ var noAuthPlugins = map[string]bool{
 }
 
 // handlePluginGateway 插件网关入口：默认需面板登录；
-// 白名单插件声明 auth: none 且请求打到 /p/<name>/mcp 时免面板登录
+// 白名单插件声明 auth: none 且请求为 POST /p/<name>/mcp 时免面板登录
 // （由插件自身 Bearer 令牌鉴权，供 MCP 客户端直连；页面与其它路径仍走面板登录）。
 //
-// 方法范围按 MCP Streamable HTTP 的实际用法放开：POST 传消息、GET 开 SSE 流、
-// DELETE 结束会话。只放行 POST 会让「用 GET 开流」的客户端一律撞到 401 未登录，
-// 表现为配置文件全对却连不上。鉴权并未放松——这三类请求都由插件校验 Bearer 令牌。
+// 为什么只放行 POST：MCP Streamable HTTP 的协议入口是 POST（JSON-RPC）。
+// 0.3.15 曾一度放开 GET/DELETE，结果暴露了一个真实漏洞——插件的配置页用 `GET /` 通配注册，
+// `GET /p/<name>/mcp` 会落到配置页，而页面里带着 Bearer 令牌，等于任何人都能免登录读走令牌。
+// 真正需要 SSE 的插件事后单独加一条「必须带 Bearer」的 GET 规则，不能靠放宽网关来兜。
 func (s *Server) handlePluginGateway(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/p/")
 	name, pluginPath, _ := strings.Cut(rest, "/")
@@ -208,13 +214,9 @@ func (s *Server) handlePluginGateway(w http.ResponseWriter, r *http.Request) {
 }
 
 // mcpMethodAllowed 判断该方法是否属于 MCP 端点允许免面板登录的范围。
+// 只允许 POST：GET/DELETE 会落到插件的页面处理器上（见上面的说明）。
 func mcpMethodAllowed(method string) bool {
-	switch method {
-	case http.MethodPost, http.MethodGet, http.MethodDelete:
-		return true
-	default:
-		return false
-	}
+	return method == http.MethodPost
 }
 
 // pluginNoAuth 判断是否为白名单内、且声明了 auth: none 的插件。
@@ -465,13 +467,6 @@ func (s *Server) setupAuth(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if configured {
-			// 唯一的例外：初始化刚刚开始（已建号、正在装插件）或刚结束时，
-			// 进度查询必须继续可用——否则前端进度条会卡死在「正在安装…」。
-			// 这里只放行 /api/setup/status，且返回体里只有进度计数与插件名，没有凭据。
-			if r.URL.Path == "/api/setup/status" && s.prog.active() {
-				h(w, r)
-				return
-			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板已初始化"})
 			return
 		}
@@ -481,6 +476,66 @@ func (s *Server) setupAuth(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+// ---------- 明文监听的首次确认 ----------
+
+// insecureAcked 是否已由使用者确认过「明文 HTTP + 全网卡监听」的风险。
+func (s *Server) insecureAcked() bool {
+	v, ok := s.db.GetSetting("insecure_listen_ack")
+	return ok && v == "1"
+}
+
+// needsInsecureAck 判断当前请求是否应先看到一次风险确认页。
+//
+// 为什么要有这一步：默认配置就是「所有网卡 + 明文 HTTP」，而初始化令牌的威胁模型本身就假设
+// 攻击者能连上端口——不打一声招呼就开机监听，等于让用户默认接受一个他并不知道的风险。
+// 只拦页面（/ 与 /login），API 与向导不受影响；确认一次后写库，不再打扰。
+func (s *Server) needsInsecureAck(r *http.Request) bool {
+	if s.cfg.TrustProxy || r.TLS != nil {
+		return false // 前面已有 TLS 终结，浏览器到面板这段不走明文
+	}
+	if !config.ListenOnAllInterfaces(s.ListenAddr()) {
+		return false // 只监听回环，本来就只有本机能访问
+	}
+	return !s.insecureAcked()
+}
+
+// handleAckInsecure 记录「用户已确认明文监听风险」。
+func (s *Server) handleAckInsecure(w http.ResponseWriter, r *http.Request) {
+	if err := s.db.SetSetting("insecure_listen_ack", "1"); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存确认状态失败: " + err.Error()})
+		return
+	}
+	s.log.Warn("用户已确认以明文 HTTP 在所有网卡上监听面板", "addr", s.ListenAddr())
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// serveInsecureNotice 输出风险确认页（纯内联 HTML，不额外增加内嵌资源）。
+func (s *Server) serveInsecureNotice(w http.ResponseWriter, r *http.Request, next string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	addr := html.EscapeString(s.ListenAddr())
+	target := html.EscapeString(next)
+	page := `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>明文监听确认 · IotaPanel</title>
+<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0f1115;color:#e6e8ee;
+display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px}
+.card{max-width:560px;background:#161a22;border:1px solid #2a3140;border-radius:14px;padding:28px}
+h1{font-size:19px;margin:0 0 14px}p{line-height:1.75;color:#b8bfcc;font-size:14px}
+code{background:#0f1115;border:1px solid #2a3140;border-radius:6px;padding:1px 6px;font-size:13px}
+button{margin-top:18px;background:#3b82f6;color:#fff;border:0;border-radius:9px;padding:11px 18px;font-size:14px;cursor:pointer}
+.hint{margin-top:14px;font-size:12.5px;color:#7f8798}</style></head><body><div class="card">
+<h1>⚠️ 面板正在以明文 HTTP 监听所有网卡</h1>
+<p>当前监听地址是 <code>` + addr + `</code>。这意味着同一网络内的任何人都能连上这个端口，
+并且能嗅探到你输入的密码、登录会话，以及首次初始化时的一次性令牌。</p>
+<p>如果你只是在内网自用、且确认这个网段可信，可以继续；否则请改为
+<code>LISTEN_ADDR=127.0.0.1:8787</code> 并配合 https-front 插件（或 Nginx/Caddy）提供 HTTPS。</p>
+<form method="post" action="/api/system/ack-insecure"><input type="hidden" name="next" value="` + target + `">
+<button type="submit">我已知晓风险，继续使用</button></form>
+<div class="hint">此确认只会记录一次；修改监听地址后若仍有风险会重新提示。</div>
+</div></body></html>`
+	_, _ = w.Write([]byte(page))
 }
 
 // ---------- 工具 ----------
@@ -540,6 +595,16 @@ func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
 	}
 	configured, _ := s.db.HasAdmin()
 	p := r.URL.Path
+
+	// 明文 + 全网卡监听时，首次进主界面或登录页先要求确认一次风险。
+	// 只拦这两个页面：向导与 API 不受影响，否则连令牌都填不了。
+	if p == "/" || p == "/login" || p == "/login/" {
+		if s.needsInsecureAck(r) {
+			s.serveInsecureNotice(w, r, p)
+			return
+		}
+	}
+
 	switch p {
 	case "/setup", "/setup/":
 		if configured {

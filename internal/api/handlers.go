@@ -62,17 +62,6 @@ func (p *setupProgress) snapshot() map[string]any {
 	}
 }
 
-// active 表示「初始化已开始且尚未被进程重启重置」：进行中、刚完成、失败待处理都算。
-//
-// 为什么需要这个判断：初始化第一步就是建号，建号成功的一瞬间 HasAdmin 就变成真，
-// 而 setupAuth 对「已初始化」的请求一律拒绝。于是紧接着的进度轮询会被 400 打回，
-// 前端只能看到「正在安装…」永远不动，也永远等不到跳转登录页的那一刻。
-func (p *setupProgress) active() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.running || p.complete || p.errMsg != ""
-}
-
 // handleSetupState 返回面板是否已完成初始化。
 func (s *Server) handleSetupState(w http.ResponseWriter, r *http.Request) {
 	configured, _ := s.db.HasAdmin()
@@ -176,6 +165,9 @@ func (s *Server) runSetup(username, password string, pluginNames []string) {
 		s.prog.running = false
 		s.prog.errMsg = errMsg
 		s.prog.mu.Unlock()
+		// 落库只记「失败」这一事实，不写细节：详情留在进程内存与日志里，
+		// 公开的进度接口因此不会泄露插件名、路径等内部信息。
+		_ = s.db.SetSetting("setup_result", "failed")
 	}
 
 	// 1. 创建管理员
@@ -210,14 +202,33 @@ func (s *Server) runSetup(username, password string, pluginNames []string) {
 	s.prog.current = "完成"
 	s.prog.mu.Unlock()
 
+	// 结果落库：建号成功后 HasAdmin 立刻为真，带通行证的 /api/setup/status 会被 400 拒掉，
+	// 前端需要一个不泄细节的只读信号来知道「该跳登录页了」。
+	_ = s.db.SetSetting("setup_result", "complete")
+
 	// 初始化完成：向导令牌用毕即焚（内存 + etc/.env 同步清空），
 	// 避免遗留一枚长期有效的“建号凭证”。
 	s.clearSetupToken()
 }
 
 // handleSetupStatus 返回初始化进度（前端进度条轮询）。
+// 需要向导通行证：里面的 current 字段是插件名，不能让任何人随便读到。
 func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.prog.snapshot())
+}
+
+// handleSetupProgress 公开的「初始化是否结束」只读信号。
+//
+// 为什么单独开一个：初始化第一步就是建号，建号成功的一瞬间 HasAdmin 变成真，
+// 带通行证的 /api/setup/status 随即被拒（通行证也一并失效）。前端若只轮询 status，
+// 就永远等不到 complete，进度条会卡在「正在安装…」。
+// 这里只回 {complete, failed} 两个布尔值——不泄露插件名、错误详情、目录路径。
+func (s *Server) handleSetupProgress(w http.ResponseWriter, r *http.Request) {
+	state, _ := s.db.GetSetting("setup_result")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"complete": state == "complete",
+		"failed":   state == "failed",
+	})
 }
 
 // installBundled 安装内嵌官方插件（复制文件 + 登记数据库，无需重启面板）。

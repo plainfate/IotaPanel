@@ -144,7 +144,8 @@ func (d *DB) Close() error {
 // save 原子写盘（调用方须持锁）。
 //
 // 顺序很关键：先把新数据写进 .tmp 并 fsync，再把旧文件内容另存为 .bak，
-// 最后 rename(.tmp → panel.json)。全程任何一步失败，panel.json 都还是旧的完好数据。
+// 最后 rename(.tmp → panel.json) 并 fsync 父目录（目录项也要落盘，见 syncDir）。
+// 全程任何一步失败，panel.json 都还是旧的完好数据。
 // 旧实现是「先 rename 主文件为 .bak，再写 .tmp」，一旦写 .tmp 失败（磁盘满、权限变化），
 // 主文件已经消失，只剩备份可用——正是审计里点名的「主文件不存在的窗口」。
 func (d *DB) save() error {
@@ -163,7 +164,16 @@ func (d *DB) save() error {
 	if old, readErr := os.ReadFile(d.path); readErr == nil {
 		_ = writeFileSync(d.path+".bak", old, 0o600)
 	}
-	return os.Rename(tmp, d.path)
+	if err := os.Rename(tmp, d.path); err != nil {
+		return err
+	}
+	// rename 之后补一次父目录 fsync：writeFileSync 只保证数据落盘，rename 改的是目录项，
+	// 目录项还在页缓存里，极端掉电后可能「数据和名字对不上」，原子写盘就名不副实。
+	// 顺序与 .bak/.corrupt 语义不变：这里失败只报告错误，不再回滚（新数据已生效）。
+	if err := syncDir(filepath.Dir(d.path)); err != nil {
+		return fmt.Errorf("保存 %s 后同步父目录失败: %w", filepath.Base(d.path), err)
+	}
+	return nil
 }
 
 // writeFileSync 写文件并 fsync：rename 之前必须确保数据真的落盘，

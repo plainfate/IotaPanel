@@ -543,11 +543,19 @@ async function transfer(move) {
       body: JSON.stringify({ paths: names.map(joinPath), dest: dest || '/' }),
     });
     const verb = move ? '移动' : '复制';
+    let msg, kind = 'ok';
     if (d.failed && d.failed.length) {
-      toast(verb + '完成 ' + d.done.length + ' 项，失败 ' + d.failed.length + ' 项', 'err');
+      msg = verb + '完成 ' + d.done.length + ' 项，失败 ' + d.failed.length + ' 项';
+      kind = 'err';
     } else {
-      toast('已' + verb + ' ' + d.done.length + ' 项到 ' + dest, 'ok');
+      msg = '已' + verb + ' ' + d.done.length + ' 项到 ' + dest;
     }
+    // 符号链接不跟随复制（防止顺链接读出根外文件），跳过多少必须让用户看到
+    if (d.skipped && d.skipped.length) {
+      msg += '；跳过 ' + d.skipped.length + ' 个链接/特殊文件（不跟随复制）';
+      kind = 'err';
+    }
+    toast(msg, kind);
     load();
   } catch (e) { toast(e.message, 'err'); }
 }

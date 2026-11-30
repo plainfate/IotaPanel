@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"iotapanel/internal/config"
@@ -27,13 +28,13 @@ import (
 )
 
 // TestMCPMethodAllowed 守的是「哪些方法能免面板登录打 MCP 端点」。
-// MCP Streamable HTTP 里 POST 传消息、GET 开 SSE 流、DELETE 结束会话都要能用；
-// 早先只放行 POST，用 GET 开流的客户端会一律撞 401「未登录」，表现为配置全对却连不上。
+// 只允许 POST：MCP 的协议入口是 POST；GET/DELETE 会落到插件的页面处理器上，
+// 而 0.3.15 正是因为放开了 GET，出现「免登录 GET /p/mcp-agent/mcp 直接读到 Bearer 令牌」的漏洞。
 func TestMCPMethodAllowed(t *testing.T) {
 	cases := map[string]bool{
 		http.MethodPost:   true,
-		http.MethodGet:    true,
-		http.MethodDelete: true,
+		http.MethodGet:    false,
+		http.MethodDelete: false,
 		http.MethodPut:    false,
 		http.MethodPatch:  false,
 		http.MethodHead:   false,
@@ -46,8 +47,46 @@ func TestMCPMethodAllowed(t *testing.T) {
 	}
 }
 
-// TestPluginNoAuthNeedsWhitelist 守的是「免登录插件必须在白名单里」。
+// TestMCPGatewayOnlyPostIsAnonymous 是 0.3.15 那个令牌泄露漏洞的回归测试。
+//
+// 背景：插件把配置页注册成 `GET /`（通配），而页面里带着 Bearer 令牌。
+// 一旦网关对 GET /p/<name>/mcp 也免登录放行，任何人一次 GET 就能读走令牌。
+// 现在网关只对 POST 免登录，因此：
+//   - GET  /p/mcp-agent/mcp → 必须要求面板登录（401），绝不能把页面吐给匿名请求；
+//   - POST /p/mcp-agent/mcp → 放行到网关（这里插件没装，网关回 502，但只要不是 401 就说明过了门禁）；
+//   - 非白名单插件的 GET/POST 一律 401。
+func TestMCPGatewayOnlyPostIsAnonymous(t *testing.T) {
+	s, _ := newTestServer(t)
+	writePluginManifest(t, s.cfg.Home, "mcp-agent", "none")
+	writePluginManifest(t, s.cfg.Home, "other-plugin", "none")
+	h := s.Handler()
+
+	// GET 不再免登录：应被面板登录拦下，且响应体里不能出现任何页面内容。
+	w := doReq(t, h, "GET", "/p/mcp-agent/mcp", "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /p/mcp-agent/mcp 应要求面板登录（401），实际 %d：%s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "<html") || strings.Contains(w.Body.String(), "<!DOCTYPE") {
+		t.Fatalf("GET /p/mcp-agent/mcp 不得把插件页面返回给匿名请求：%s", w.Body.String())
+	}
+
+	// POST 仍免登录（交给插件自校验 Bearer）：不该是 401。
+	w = doReq(t, h, "POST", "/p/mcp-agent/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if w.Code == http.StatusUnauthorized {
+		t.Fatalf("POST /p/mcp-agent/mcp 应免面板登录，实际 401：%s", w.Body.String())
+	}
+
+	// 非白名单插件：既不是 POST-only 的例外，也过不了登录。
+	for _, m := range []string{"GET", "POST"} {
+		w = doReq(t, h, m, "/p/other-plugin/mcp", "")
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s /p/other-plugin/mcp 应要求登录（401），实际 %d", m, w.Code)
+		}
+	}
+}
+
 // 只看 manifest 的 auth: none 会让任何第三方插件把一个 /mcp 端点变成免登录入口。
+// TestPluginNoAuthNeedsWhitelist 守的是「免登录插件必须在白名单里」。
 func TestPluginNoAuthNeedsWhitelist(t *testing.T) {
 	home := t.TempDir()
 	writePluginManifest(t, home, "mcp-agent", "none")

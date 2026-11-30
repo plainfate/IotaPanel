@@ -161,15 +161,21 @@ func TestSetupVerifyFlow(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("初始化完成后 verify 应返回 400（面板已初始化），实际 %d", w.Code)
 	}
-	// 进度查询是唯一例外：建号成功后 HasAdmin 立刻为真，若连 status 一起拒掉，
-	// 前端会永远停在「正在安装…」既看不到结果也跳不到登录页。
-	// 放行的只是进度计数（无凭据），重复初始化仍然必须被拒。
+	// 明细进度接口回到「需通行证」：建号后通行证已失效，因此必须被拒（否则会泄露插件名）。
 	w = doReq(t, h, "GET", "/api/setup/status", "", pass)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("初始化完成后 status 应拒绝（通行证已失效），实际 %d", w.Code)
+	}
+	// 但前端仍需要一个不泄细节的公开信号来判断「可以跳登录页了」。
+	w = doReq(t, h, "GET", "/api/setup/progress", "")
 	if w.Code != http.StatusOK {
-		t.Errorf("初始化完成后 status 应仍可查询（前端据此跳转登录页），实际 %d", w.Code)
+		t.Fatalf("公开进度接口应可用，实际 %d", w.Code)
 	}
 	if !strings.Contains(w.Body.String(), `"complete":true`) {
-		t.Errorf("status 应报告 complete=true，实际: %s", w.Body.String())
+		t.Errorf("progress 应报告 complete=true，实际: %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "安装") || strings.Contains(w.Body.String(), "plugin") {
+		t.Errorf("公开进度接口不得泄露插件名/步骤细节，实际: %s", w.Body.String())
 	}
 	w = doReq(t, h, "POST", "/api/setup/start",
 		`{"username":"admin2","password":"StrongPass123","plugins":[]}`, pass)
