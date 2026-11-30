@@ -17,6 +17,9 @@
 5. [插件开发（保姆级教程）](#5-插件开发保姆级教程)
 6. [核心开发指南（改框架）](#6-核心开发指南改框架)
 7. [常见问题 FAQ](#7-常见问题-faq)
+8. [关于 AI 辅助开发（重要声明）](#8-关于-ai-辅助开发重要声明)
+
+> 文档对应版本：**v0.3.15**。若你手上的代码与文中描述不符，以 `CHANGELOG.md` 与代码为准（本文件也会随之更新）。
 
 ---
 
@@ -24,16 +27,27 @@
 
 | 依赖 | 版本 | 说明 |
 |---|---|---|
-| Go | **1.25+** | `go.mod` 中 `go 1.25.0`；低于 1.25 编译不过 |
-| 操作系统 | Linux 优先 | 核心 + 全部官方插件在 Linux 上功能完整；Windows/macOS 只有简化版 |
+| Go | **1.25+** | `go.mod` 声明 `go 1.25.0`；本仓库实测于 go1.26.7。低于 1.25 编译不过 |
 | gzip | 任意 | `build.sh` 压缩内嵌插件用（一般系统自带） |
+| bash | 任意 | `build.sh` / `package.sh` / `scripts/e2e-plugins.sh` 都是 bash 脚本；**Windows 上需要 Git Bash**，`cmd`/PowerShell 无法直接执行 |
 | git / curl | 任意 | 版本管理与下载依赖 |
+| Python 3 | 可选 | 只在写「Shell/Python 插件」时需要 |
+
+三平台差异（0.3.15 实测）：
+
+| 能力 | Linux | macOS | Windows |
+|---|---|---|---|
+| 核心（认证 / 网关 / 插件调度） | ✅ | ✅ | ✅ |
+| 六个官方插件可编译 | ✅ | ✅ | ✅（`terminal` 编得出来但**跑不起来**：Windows 没有 PTY） |
+| `panel start/stop/status/log` CLI | ✅ | ✅ | ❌ 依赖 `pgrep`/`nohup`/`systemctl`/`/proc`，Windows 请直接运行 `bin\panel.exe` |
+| `./build.sh` / `./package.sh` | ✅ | ✅ | ✅（Git Bash） |
 
 检查环境：
 
 ```bash
 go version        # 需要 >= go1.25
 gzip --version
+bash --version
 ```
 
 > 国内网络拉取 Go 依赖慢/失败时，设置代理后重试：
@@ -46,23 +60,39 @@ gzip --version
 ## 2. 五分钟跑起来
 
 ```bash
-git clone git@github.com:plainfate/IotaPanel.git
+git clone https://github.com/plainfate/IotaPanel.git
 cd IotaPanel
 
-# 1. 构建（编译 4 个官方插件并内嵌 + 编译核心 → bin/panel）
+# 1. 构建（编译官方插件并内嵌 + 编译核心 → bin/panel，约 30 秒）
 ./build.sh
 
 # 2. 运行开发版（数据放到 /tmp/mp-dev，不污染系统）
-PANEL_HOME=/tmp/mp-dev ./bin/panel
+PANEL_HOME=/tmp/mp-dev LISTEN_ADDR=127.0.0.1:8787 ./bin/panel
 
-# 3. 浏览器打开 http://127.0.0.1:8787 → 首次进入初始化向导
-#    建管理员账号 + 勾选基础插件即可
+# 3. 浏览器打开 http://127.0.0.1:8787
+#    首次进入初始化向导：先填「一次性初始化令牌」，再建管理员账号、勾选基础插件
+```
 
+**初始化令牌（v0.3.12 起）**：未初始化时面板会生成 `PANEL_SETUP_TOKEN`，写进 `<PANEL_HOME>/etc/.env`，
+并在启动日志里打印**一次**（只到终端 / journal，不写入 `logs/panel.log`）。取法：
+
+```bash
+grep PANEL_SETUP_TOKEN /tmp/mp-dev/etc/.env
+```
+
+建号完成后令牌立即作废（`.env` 中该行被清空）。
+
+```bash
 # 4. 跑测试（另开终端）
-go test ./...
+go test ./...                                    # 单元/集成测试，约 30 秒
+go test -tags e2e -count=1 ./internal/e2e/       # 真起进程的端到端测试，约 30 秒
+./scripts/e2e-plugins.sh                         # 六插件冒烟脚本（Linux/macOS/Git Bash）
 ```
 
 **关键点**：`PANEL_HOME` 是面板的"家"——所有数据（数据库、插件、日志、配置）都在这个目录下，删掉它等于重置面板。开发时用 `/tmp/xxx` 最省心。
+
+> `go test -race` 需要 C 编译器（cgo）。本机没有 gcc 时会报 `-race requires cgo`，
+> 这类检查交给 CI（`build.yml` 里跑的是 `go test -race ./...`）。
 
 ---
 
@@ -98,25 +128,32 @@ go test ./...
 
 ```text
 IotaPanel/
-├── cmd/panel/                # 核心入口（main.go + cli.go）
+├── cmd/panel/                # 核心入口（main.go 启动流程 + cli.go 命令行）
 ├── internal/
-│   ├── config/               # 配置：.env / 环境变量解析
+│   ├── config/               # 配置：.env / 环境变量解析、初始化令牌
 │   ├── db/                   # 存储：轻量 JSON（users/plugins/sessions/settings）
 │   ├── auth/                 # 认证：PBKDF2 口令哈希 + HMAC 会话令牌
 │   ├── plugins/              # 插件管理器：生命周期 + 安装/卸载（最重要的模块）
 │   ├── gateway/              # 反向代理网关（/p/<name>/*）
 │   ├── api/                  # REST API 与页面路由（所有 HTTP 入口）
+│   ├── e2e/                  # 端到端测试（//go:build e2e，默认不参与 go test ./...）
 │   └── embed/                # 内嵌资源：
 │       ├── web/              #   前端（纯 HTML/CSS/JS，编译期内嵌）
-│       └── plugins/          #   官方插件包（build.sh 生成，gzip 压缩后内嵌）
-├── plugins/                  # 官方插件源码（file-manager / resource-monitor / hello / terminal）
-├── build.sh                  # 构建脚本（插件内嵌 + 核心编译）
-├── package.sh                # 多平台打包脚本（产出 dist/*.tar.gz + .sha256）
-├── install.sh                # 一键安装脚本（部署 + systemd + panel 命令）
-└── .github/workflows/        # CI：build + vet + test
+│       └── plugins/          #   官方插件包（build.sh 生成；.keep 被跟踪以保证干净 clone 可编译）
+├── plugins/                  # 官方插件源码（file-manager / resource-monitor / hello / terminal / https-front / mcp-agent）
+├── scripts/                  # 辅助脚本（e2e-plugins.sh / e2e-plugins.ps1 冒烟测试）
+├── build.sh                  # 构建脚本（插件编译内嵌 + 核心编译；Windows 目标自动补 .exe）
+├── package.sh                # 多平台打包脚本（4 平台 dist/*.tar.gz + .sha256，含行尾自检）
+├── install.sh                # 一键安装脚本（部署 + systemd + panel 命令 + 令牌提示）
+├── README.md / README.en.md  # 中文 / 英文说明
+├── CHANGELOG.md              # 版本变更记录（每版都要写）
+├── DEVELOPMENT.md            # 本文件
+├── .gitattributes            # 统一 LF（否则 Windows 检出会把 CRLF 带进发布包）
+└── .github/workflows/        # CI：build + vet + gofmt 门禁 + test -race + 六目标交叉编译
 ```
 
-依赖极少：核心只有 `gopkg.in/yaml.v3`（manifest 解析），终端插件额外用 `creack/pty` 和 `gorilla/websocket`。
+依赖极少：核心只有 `gopkg.in/yaml.v3`（manifest 解析）与 `golang.org/x/crypto`（ACME/加密辅助）；
+终端插件额外用 `creack/pty` 和 `gorilla/websocket`。
 
 ---
 
@@ -129,33 +166,42 @@ IotaPanel/
 1. **解析命令行**：`panel version/start/stop/restart/status/log/uninstall/help` 走 `runCLI`；`panel serve`（或没有参数）才真正启动服务。**未知参数会报错退出**（不要当成服务启动）。
 2. **设置内存上限**：`GOMEMLIMIT=48MB`（可用环境变量覆盖），防止突发请求撑大常驻内存。
 3. **加载配置** `config.Load()`：确定 `PANEL_HOME` → 读 `.env` → 组装配置（监听地址、JWT 密钥、空闲超时、端口池）。
-4. **写运行标记** `/tmp/iotapanel-home`（0600 权限），供非 systemd 下 `panel start` 恢复安装目录。
-5. **打开数据库** `db.Open()`（JSON 原子写盘，损坏自动回退 `.bak`）。
-6. **扫描插件目录** `syncPluginsFromDir()`：`<home>/plugins/` 下手动放入的插件目录自动登记（拷贝即安装）。
-7. **创建插件管理器** `plugins.NewManager()` + `Load()`：读取 `port-map.json`，认领仍存活的插件进程（核心重启不杀保活插件的关键）。
-8. **创建 HTTP 服务** `api.NewServer()`，启动监听。
+4. **写运行标记** `/tmp/iotapanel-home`（0600），供非 systemd 下 `panel start` 恢复安装目录（Windows 上跳过，避免在盘符根目录留垃圾）。
+5. **打开数据库** `db.Open()`：损坏时自动回退 `.bak`，并把坏文件另存 `.corrupt`；`OpenWarning()` 的结果会打一条 WARN。
+6. **扫描插件目录** `syncPluginsFromDir()`：`<home>/plugins/` 下手动放入的插件自动登记（拷贝即安装）；manifest 不过的被跳过并告警。
+7. **生成初始化令牌**（仅在还没有管理员时）：`config.EnsureSetupToken()` → **只打印到终端/日志流，不写入 `logs/panel.log`**；
+   日志文件里只留「令牌在 etc/.env」这一句。
+8. **创建插件管理器** `plugins.NewManager()` + `Load()`：读 `port-map.json`，认领仍存活的插件进程
+   （认领时校验「该 PID 的镜像确实属于这个插件目录」，防 PID 复用后把请求代理到无关进程）。
+9. **创建 HTTP 服务** `api.NewServer()`，启动监听；监听地址是全接口时打印「正在所有网卡上监听明文 HTTP」的 WARN。
+10. **退出顺序**（收到 SIGTERM/SIGINT 时）：先 `httpSrv.Shutdown`（收口、给在途请求 5 秒）→ 并行 `mgr.Shutdown()`
+    （只停非保活插件）→ 显式 `database.Close()` 落盘 → `os.Exit(0)`。
+    注意 `os.Exit` 不执行 `defer`，所以落盘必须显式调用，否则「改完设置立刻重启」会丢设置。
 
 ### 4.2 配置 `internal/config/config.go`
 
-配置来源：**环境变量 > `.env` 文件**（`<home>/etc/.env`，环境变量优先）。
+配置来源：**环境变量 > `.env` 文件**（`<home>/etc/.env`，环境变量优先）。`.env` 只解析进内存映射，
+**不会写进进程环境**（否则 `JWT_SECRET` 会通过 `os.Environ()` 泄漏给每个插件子进程）。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `PANEL_HOME` | 自动推导或 `/data/panel` | 安装目录。解析顺序：环境变量 → `.env` → 二进制位置（`<dir>/bin/panel` → 父目录）→ 兜底 `/data/panel` |
+| `PANEL_HOME` | 自动推导或 `/data/panel` | 安装目录。解析顺序：环境变量 → 二进制位置（`<dir>/bin/panel` → 父目录）→ `/data/panel`；若 `.env` 里的 `PANEL_HOME` 指向别处，会**改读那个目录的 `.env`**（两阶段读取） |
 | `LISTEN_ADDR` | `:8787` | `:8787` 全部网卡双栈；`0.0.0.0:8787` 仅 IPv4；`127.0.0.1:8787` 仅本机 |
 | `JWT_SECRET` | 自动生成并写入 `.env` | 会话签名密钥，务必保密；丢失后所有会话失效 |
+| `PANEL_SETUP_TOKEN` | 未初始化时自动生成 | 一次性初始化令牌；初始化完成后被清空，且写入 `PANEL_SETUP_DONE=1` 防止从其它来源「复活」 |
 | `IDLE_TIMEOUT` | `5m` | 插件空闲退出时间（Go duration 格式，如 `5m`/`90s`） |
-| `PORT_START` / `PORT_END` | `19000` / `19999` | 插件端口池 |
+| `PORT_START` / `PORT_END` | `19000` / `19999` | 插件端口池，`START > END` 会直接报错 |
 | `PANEL_TRUST_PROXY` | 关 | 面板部署在**受信反代**之后才设 `1`：信任 `X-Forwarded-*` 头（CSRF 校验、cookie Secure、网关协议透传）。直连模式忽略这些头，防伪造 |
 
-> ⚠️ 公网部署必须前置 HTTPS 反向代理（Nginx/Caddy），并设 `PANEL_TRUST_PROXY=1`。
+> ⚠️ 公网部署必须前置 HTTPS（内置 https-front 插件或 Nginx/Caddy），并设 `PANEL_TRUST_PROXY=1`。
 
 ### 4.3 存储 `internal/db/db.go`
 
 - 单一 JSON 文件 `data/panel.json`，结构：`users / plugins / sessions / settings`。
-- **原子写盘**：先写 `panel.json.tmp` → rename 覆盖 → 旧文件保留为 `.bak`。主文件损坏/缺失时 `Open` 自动回退 `.bak`；残留 `.tmp` 启动时清理。
-- 所有写操作即时落盘（写穿式），无需手动保存。
-- 会话令牌**只存 SHA-256 指纹**，不存明文。
+- **原子写盘顺序**（任何一步失败都不会让主文件消失）：写 `panel.json.tmp` 并 `fsync` → 把旧内容另存为 `.bak`
+  → `rename(tmp → panel.json)`。启动时清理残留 `.tmp`；主文件损坏时回退 `.bak`，并把坏文件改名为 `.corrupt` 留证。
+- 所有写操作即时落盘（写穿式），无需手动保存；`Close()` 幂等且加锁。
+- 会话令牌**只存 SHA-256 指纹**，不存明文；会话表有上限（512）并按过期/吊销修剪。
 
 ### 4.4 认证 `internal/auth/auth.go` + `internal/api/server.go` 的 auth 中间件
 
@@ -197,45 +243,56 @@ IotaPanel/
 
 - 路由：`/p/<插件名>/<路径>`（**必须登录**）。
 - 行为：插件未运行则先 `Start()` 冷启动（约 0.2-1 秒）→ `Touch()` 重置空闲计时 → `httputil.ReverseProxy` 转发到 `http://<插件bind>:<端口>`。
-- 注入请求头：`X-Forwarded-Proto`（受信反代模式下透传）、`X-Forwarded-Host`（原始 Host）、`X-Panel-Plugin`（插件名）。
-- 支持 WebSocket 升级（终端插件依赖），并实现了 `http.Flusher` 透传（SSE/流式响应）。
+- **超时与连接池**：共享一个 `http.Transport`（建连 3s、等响应头 30s、空闲连接复用）。
+  没有这两个超时，插件「accept 了但不应答」时请求会永久悬挂——HTTP 服务的 `ReadHeaderTimeout` 管不到这种情形。
+- **请求头处理**：注入 `X-Forwarded-Proto`（仅受信反代模式透传）、`X-Forwarded-Host`（原始 Host）、`X-Panel-Plugin`（插件名）；
+  **先剥离客户端自带的 `X-Forwarded-For`** 再由 `ReverseProxy` 写入真实来源，防止插件被「我来自 127.0.0.1」骗过。
+- **路径改写**：`Path` 与 `RawPath` 成对设置（只改 `Path` 会留下旧转义，含 `%2F` 的路径会被下游按旧形态解释）。
+- **错误脱敏**：插件连不上时只回「固定文案 + 诊断编号」，细节写日志；启动失败原因里的安装目录绝对路径会被裁成相对路径。
+- 支持 WebSocket 升级（终端插件依赖），并实现了 `http.Flusher` 透传（SSE/流式响应；`Accept: text/event-stream` 或 `?stream=1` 时立即刷新）。
 
 ### 4.7 API 层 `internal/api/`
 
 **中间件栈**（外层→内层）：
 
 ```text
-logRequests（访问日志） → securityHeaders（安全响应头） → csrfCheck（Origin 校验） → 路由（auth 认证）
+logRequests（访问日志） → securityHeaders（安全响应头） → csrfCheck（Origin/Sec-Fetch-Site 校验） → 路由（auth 认证）
 ```
 
 | 中间件 | 作用 |
 |---|---|
-| `logRequests` | 记录 method/path/status/耗时 |
-| `securityHeaders` | `X-Frame-Options: SAMEORIGIN`、`X-Content-Type-Options: nosniff`、HTTPS 下 HSTS |
-| `csrfCheck` | POST/PUT/DELETE 校验 `Origin` 头：缺失（非浏览器）放行；存在但与面板 Host 不同源 → 403 |
-| `auth` | 校验登录会话（见 4.4），写入会话到请求 context |
+| `logRequests` | 记录 method/path/status/来源 IP/耗时（WebSocket 升级记为 101） |
+| `securityHeaders` | `X-Frame-Options: SAMEORIGIN`、`X-Content-Type-Options: nosniff`、HTTPS 下 HSTS；HTML 页面加 `Cache-Control: no-store` |
+| `csrfCheck` | POST/PUT/DELETE 校验 `Origin`：存在则必须同源；缺失时用 `Sec-Fetch-Site` 兜底（跨站直接 403）；两者都没有的非浏览器客户端放行 |
+| `auth` | 校验登录会话（见 4.4），写入会话到请求 context；`loggedIn()` 与它共用同一份 `parseSession`，避免两处逻辑漂移 |
 
 **路由速查**（完整列表见 `server.go Handler()`）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/login` `/api/logout` | 登录 / 退出（logout 会按令牌指纹吊销服务端会话） |
-| GET | `/api/status` `/api/me` | 状态 / 当前用户 |
-| GET/POST | `/api/setup/state` `/start` `/status` | 初始化向导（未初始化时开放） |
+| GET | `/api/status` `/api/me` `/api/log` | 状态 / 当前用户 / 核心日志末尾 |
+| GET/POST | `/api/setup/state` `/api/setup/verify` `/api/setup/start` `/api/setup/status` | 初始化向导；除 `state`/`verify` 外都要「向导通行证 cookie」；`status` 在「初始化进行中/刚结束」时即使已建号也放行（否则前端进度条永远等不到完成） |
 | GET/POST/DELETE | `/api/plugins` `/api/plugins/{name}/start\|stop\|restart\|keepalive\|log` | 插件管理 |
 | POST | `/api/store/{name}/install` `/api/store/install-url` | 安装官方 / URL 插件 |
-| GET/PUT | `/api/settings` `/api/security` | 设置 / 安全策略 |
+| GET/PUT | `/api/settings` `/api/security` | 设置 / 登录安全策略 |
 | GET/POST | `/api/account` `/api/account/password` `/api/account/username` `/api/account/sessions*` | 账户与会话 |
 | POST | `/api/system/restart` | 重启面板 |
-| GET | `/p/{name}/*` | 插件网关（登录） |
-| GET | `/` `/login` `/setup` `/css/*` `/js/*` | 前端页面 |
+| POST/GET/DELETE | `/p/{name}/*` | 插件网关（默认需登录；白名单插件的 `/mcp` 另行判断） |
+
+**免面板登录的特例**（`handlePluginGateway` + `noAuthPlugins`）：只有白名单插件（目前仅 `mcp-agent`）、
+且请求打到 `/p/<name>/mcp`、且方法为 POST/GET/DELETE 时，才跳过面板登录——鉴权交给插件自己的 Bearer 令牌。
+只放行 POST 会让「用 GET 开 SSE 流」的客户端全部 401。
 
 ### 4.8 前端 `internal/embed/web/`
 
 - **纯原生 HTML/CSS/JS，无构建步骤**——编译期内嵌进二进制，所以保持"单一自包含文件"。
-- 页面：`login.html`（登录）、`setup.html`（初始化向导）、`index.html`（主界面）。
-- `js/app.js`：主逻辑（路由、侧边栏、插件页、设置页）；`js/i18n.js`：18 种语言。
+- 页面：`login.html`（登录）、`setup.html`（初始化向导，含令牌步骤）、`index.html`（主界面）。
+- `js/app.js`：主逻辑（路由、侧边栏、插件页、设置页）；`js/i18n.js`：**简体中文 / English** 两种语言，
+  所有可见文案都应带 `data-i18n`（或缺省走 `t()`），不要硬编码中文。
 - **安全约定**：所有进入 `innerHTML` 的动态文本必须过 `esc()` 转义（防止存储型 XSS——插件元信息是外部输入）。
+- **打开插件页的正确姿势**：先 `POST /api/plugins/{name}/start` 确保进程就绪，再设置 iframe 的 `src`；
+  失败就把后端原因显示在遮罩层上，而不是让用户看一页 502 JSON。
 - 主界面前端调用 API 用**绝对路径**（`/api/...`）；**插件自己的前端页面必须用相对路径**（见 5.6）。
 
 ---
@@ -254,85 +311,118 @@ logRequests（访问日志） → securityHeaders（安全响应头） → csrfC
 
 ### 5.2 `manifest.yaml` 完整参考
 
+下面这份是 **0.3.15 实测跑通**的第三方插件清单（字段全写满，可按需删减）：
+
 ```yaml
-name: my-plugin        # 必填。插件唯一标识，必须与目录名一致
-title: 我的插件          # 侧边栏显示名（缺省 = name）
-version: 0.1.0
-author: 你的名字
-description: 一句话描述
-language: go           # 语言标记（仅展示用）
-command: bin/my-plugin # 必填。入口可执行文件/脚本，相对插件目录
-args: []               # 可选。传给 command 的参数
-bind: 127.0.0.1        # 监听地址（默认 127.0.0.1）。对外服务才改 0.0.0.0
-keepalive: false       # 可选。安装时默认开启保活（进程常驻）
-menus:                 # 可选。注入侧边栏的菜单（可多个）
-  - title: 我的插件
-    icon: 🧩
-    path: /            # 插件页面内的路径（iframe 指向 /p/<插件名>/<path>）
-    section: tools     # 分组标记（目前侧边栏按插件分组渲染，该字段为扩展预留）
+name: sdkdemo            # 必填。插件唯一标识，必须与插件目录名完全一致
+title: SDK 自检           # 侧边栏显示名（缺省 = name）
+version: 1.0.0
+author: sdk-check
+description: 验证第三方插件 SDK 契约
+language: go             # 仅展示用，核心不据此做任何判断
+command: bin/sdkdemo     # 必填。入口可执行文件，相对插件目录（不能是绝对路径、不能含 ..）
+args: []                 # 可选。追加给 command 的参数
+bind: 127.0.0.1          # 插件监听地址（默认 127.0.0.1）。对外服务才改 0.0.0.0
+keepalive: false         # 安装时默认开启保活（进程常驻、核心重启也不停）
+auth: ""                 # "" = 需面板登录；"none" = 免面板登录（详见 5.11）
+menus:                   # 可选。注入侧边栏的菜单，可多个
+  - title: SDK 自检
+    icon: 🧪
+    path: /              # 插件侧路径；iframe 会加载 /p/<插件名>/<path>
+    section: tools       # 分组标记，当前侧边栏按插件分组，写 tools 即可
 ```
 
-校验规则（`LoadManifest`）：`name` 与 `command` 必填，缺一报错、插件不被识别。
+**校验规则**（`internal/plugins/manifest.go` 的 `parseManifest`，任一不满足即拒绝登记）：
+
+| 规则 | 说明 |
+|---|---|
+| `name` 必填 | 且必须匹配 `^[a-z0-9][a-z0-9._-]{0,63}$`（小写字母数字开头，只含小写字母/数字/点/下划线/连字符） |
+| `name` == **目录名** | 不一致直接拒绝。安装、卸载、日志、端口映射全部以目录名为准，两者不一致会出现「显示已安装但起不来」 |
+| `command` 必填 | 必须是插件目录内的**相对路径**：拒绝绝对路径、盘符、`..`、反斜杠穿越 |
+| `bind` 只允许地址 | 不含端口、不含空白（端口由面板分配） |
+| 其余字段 | 可选；`title` 缺省回退成 `name` |
+
+> ⚠️ `command` 是**直接 exec**，不经过 shell。所以：
+> - Windows 目标入口必须是 `.exe`（`build.sh` 对内嵌插件会自动补后缀并改写本字段）；
+> - 脚本插件必须有 shebang 和可执行位（`chmod +x`），Windows 上则必须写成 `xxx.exe` 或 `cmd /c xxx.bat` 这类可执行形式。
 
 ### 5.3 核心注入的环境变量
 
 | 变量 | 说明 |
 |---|---|
-| `PLUGIN_PORT` | 分配的端口，**必须监听它** |
-| `PLUGIN_BIND` | 监听地址（= manifest.bind） |
-| `PLUGIN_NAME` | 插件名 |
-| `PANEL_HOME` | 面板安装目录 |
-| `IOTAPANEL_VERSION` | 核心版本号 |
+| `PLUGIN_PORT` | 面板从端口池（默认 19000-19999）分配给**你**的端口，必须监听它 |
+| `PLUGIN_BIND` | 监听地址，等于 `manifest.bind`（可能为空，此时按 `127.0.0.1` 处理） |
+| `PLUGIN_NAME` | 插件名（= 目录名） |
+| `PANEL_HOME` | 面板安装目录（读配置/写数据时用，别假设它是 `/data/panel`） |
+| `IOTAPANEL_VERSION` | 核心版本号，用于兼容性判断或页面展示 |
 
-### 5.4 教程一：Go 插件（逐行解读官方 hello）
+**环境变量是白名单注入的**：核心只透传 `PATH`、`HOME`、`LANG`、`TMPDIR` 与 Windows 必需项（`SystemRoot`/`COMSPEC`/`PATHEXT` 等），
+`JWT_SECRET` 这类面板机密**不会**出现在插件进程里。所以插件不要指望从环境变量读到面板密钥——需要什么就让用户在插件自己的配置里填。
 
-官方 `plugins/hello/main.go` 是最小可运行示例，核心只有三块：
+### 5.4 教程一：Go 插件（最小可运行示例）
+
+一个完整的 Go 插件只需要「读端口 → 起 HTTP 服务」两步，`//go:embed` 只是为了让前端跟着二进制走：
 
 ```go
+package main
+
+import (
+	"net"
+	"net/http"
+	"os"
+)
+
 func main() {
-	port := os.Getenv("PLUGIN_PORT")      // ① 读面板注入的端口
+	port := os.Getenv("PLUGIN_PORT")
 	if port == "" {
-		port = "19003"                     // 手动运行时兜底端口
+		// 只有手动调试时才走这里；被面板拉起时 PLUGIN_PORT 一定存在
+		os.Exit(1)
 	}
-	addr := "127.0.0.1:" + port
+	bind := os.Getenv("PLUGIN_BIND")
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", handleIndex)          // ② 页面
-	mux.HandleFunc("GET /api/info", handleInfo)   //     API
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte("<!DOCTYPE html><title>我的插件</title><h1>跑起来了</h1>"))
+	})
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Write([]byte(`{"ok":true}`))
+	})
 
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {                                    // ③ 优雅退出
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-		<-sig
-		server.Close()
-	}()
-	server.ListenAndServe()
+	// 必须监听面板分配的地址+端口
+	_ = http.ListenAndServe(net.JoinHostPort(bind, port), mux)
 }
 ```
 
-三步即契约：**读端口 → 起 HTTP 服务 → 处理 SIGTERM**。页面/API 逻辑就是普通 Go HTTP handler。
+打包成插件：
+
+```bash
+mkdir -p my-plugin/bin
+cd my-plugin && go mod init my-plugin && go build -o bin/my-plugin .
+```
+
+**关于优雅退出**：插件被停止时核心先发 `SIGTERM`（Windows 上直接终止进程，因为 Windows 没有可捕获的 SIGTERM），
+3 秒内未退出才 `SIGKILL`。需要落盘收尾的插件应处理 `SIGTERM`；纯无状态插件可以不处理。
 
 ### 5.5 教程二：Shell/Python 插件（零编译）
 
-不需要 Go 也能写插件。创建一个目录 `my-shell-plugin/`：
+不需要 Go 也能写插件。目录结构：
 
-```bash
+```text
 my-shell-plugin/
 ├── manifest.yaml
 ├── bin/start.sh
 └── web/index.html
 ```
 
-`manifest.yaml`：
-
 ```yaml
 name: my-shell-plugin
 title: Shell 示例
 version: 0.1.0
-author: 你
-description: 用 Shell + Python3 写的插件
-language: shell
 command: bin/start.sh
 bind: 127.0.0.1
 menus:
@@ -342,24 +432,18 @@ menus:
     section: tools
 ```
 
-`bin/start.sh`（用 Python3 起一个静态文件服务，展示 `$PLUGIN_PORT`）：
-
 ```bash
 #!/usr/bin/env bash
-# 监听面板分配的端口，服务 web/ 目录
+# bin/start.sh —— 必须 chmod +x，且第一行 shebang 不可少
 cd "$(dirname "$0")/../web"
-exec python3 -m http.server "${PLUGIN_PORT:-19090}" --bind 127.0.0.1
+exec python3 -m http.server "${PLUGIN_PORT:?缺少 PLUGIN_PORT}" --bind 127.0.0.1
 ```
 
-`web/index.html`：
+三个必须知道的限制：
 
-```html
-<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>Shell 插件</title></head>
-<body><h1>Shell 插件运行中</h1></body></html>
-```
-
-安装方式三选一（见 5.9），装好后点侧边栏菜单即可访问 `/p/my-shell-plugin/`。
+1. **`command` 直接 exec，不经过 shell**。所以脚本要自己带 shebang 并 `chmod +x`；`~/xxx`、管道、变量展开都不会被解释。
+2. **Windows 上 .sh 无法直接执行**：要么把入口改成 `.bat`/`.cmd`/`.exe`，要么用 Go/Node 打包成可执行文件。
+3. **解释器要在 PATH 里**：核心只透传白名单环境变量（含 `PATH`），`python3` 不在 PATH 里就会启动失败——日志里会看到 `executable file not found`。
 
 ### 5.6 教程三：带 Web UI + API 的插件 —— 前端铁律
 
@@ -403,8 +487,12 @@ menus:
 
 ### 5.8 日志与调试
 
-- 插件 stdout/stderr → `<面板家目录>/logs/plugins/<插件名>.log`。
-- 面板内查看：侧边栏插件详情（⚙）→ 日志；或 API `GET /api/plugins/{name}/log`；或命令行 `panel log -n 200`。
+- 插件的 stdout/stderr 全部落到 `<PANEL_HOME>/logs/plugins/<插件名>.log`（超过 20MB 在下次启动时轮转为 `.1`）。
+- 面板内查看：侧边栏插件详情（⚙）→ 日志；或 `GET /api/plugins/{name}/log`。
+  这个接口是**尾部定长读取**（最多 400 行 / 512KB），日志涨到 GB 级也不会把核心内存打爆。
+- 核心日志：`GET /api/log`（最后 150 行），或命令行 `panel log -n 200`。
+- **插件启动失败怎么定位**：核心会把插件日志最后 20 行拼进 502 的 `error` 字段（绝对路径会被裁成相对路径），
+  形如 `插件启动超时（6s）：<日志尾部>`；同时核心日志里会有一条 `插件启动失败` 的 WARN。
 - **独立调试**（不经过面板，直接跑你的插件）：
 
 ```bash
@@ -417,39 +505,91 @@ curl http://127.0.0.1:19090/
 
 ### 5.9 打包与分发（三种方式）
 
-**插件包格式**：`.tar.gz`，**顶层必须是一个目录**（目录名 = 插件名），内含 `manifest.yaml`。例如：
+**插件包格式**：`.tar.gz`，**顶层必须是唯一一个目录**，目录名必须等于 `manifest.yaml` 里的 `name`。
 
 ```bash
 tar czf my-plugin.tar.gz my-plugin/     # my-plugin/manifest.yaml 必须存在
 ```
 
+服务端会做的校验（`internal/api/store.go`）：
+
+| 校验 | 不满足时 |
+|---|---|
+| 顶层目录名 == `manifest.name` | 拒绝（否则可冒名覆盖同名官方插件目录） |
+| 只接受普通文件与目录 | 拒绝符号链接/设备文件（防穿透与特殊文件） |
+| 单文件 ≤ 64MB、解压总量 ≤ 256MB | 拒绝 |
+| 明文 `http://` 安装 | **必须**提供 SHA256；`https://` 可不提供但会在响应里带 warning |
+| 解压先落临时目录再原子替换 | 失败自动回滚到旧版本，不会留下半个插件 |
+
 分发方式：
 
-1. **拷贝即安装**：把插件目录放进 `<面板家目录>/plugins/<name>/`，重启面板自动登记。
-2. **URL 安装**：把 `.tar.gz` 传到任意 URL（含 GitHub Release），在面板「插件」页粘贴地址 + **可选 SHA256 校验值**。
-3. **官方插件内嵌**：加入 `plugins/` 源码树，`build.sh` 编译期自动压缩内嵌（见 6.3）。
+1. **拷贝即安装**：把插件目录放进 `<PANEL_HOME>/plugins/<name>/`，重启面板时自动登记（启动日志里有 `自动登记插件（拷贝即安装）`）。
+   目录若有 `manifest.yaml` 但校验不过，会被跳过并 WARN：`跳过无法识别的插件目录（缺少有效 manifest.yaml）`。
+2. **URL 安装**：面板「插件」页粘贴 `.tar.gz` 地址（可填 SHA256）；对应 API `POST /api/store/install-url`。
+3. **官方插件内嵌**：把源码放进仓库 `plugins/`，`./build.sh` 会编译 → gzip → 写入 `internal/embed/plugins/` 并编进核心。
+   Windows 目标下 `build.sh` 会产出 `bin/<name>.exe` 并把内嵌 manifest 的 `command` 改写成 `.exe`。
 
-> 插件以面板同权限运行（root）。**只安装你信任的插件**；从 URL 安装务必填 SHA256，并检查包内容。
+> 插件以面板同权限运行（通常是 root）。**只安装你信任的插件**。
 
 ### 5.10 常见坑清单
 
 | 坑 | 说明 |
 |---|---|
 | 前端用了绝对路径 | iframe 内必须用相对路径（见 5.6） |
-| 没监听 `$PLUGIN_PORT` | 面板等 6 秒端口未就绪会判启动失败并杀掉进程 |
-| 忽略 SIGTERM | 面板停止/重启时插件进程会被拖 3 秒后 SIGKILL，可能丢数据 |
-| `bind: 0.0.0.0` 且未加鉴权 | 插件端口直接暴露给网络——终端类插件建议保持 127.0.0.1 |
-| 端口写死 | 用 `$PLUGIN_PORT`，不要写死 19000 |
-| manifest 缺 `name`/`command` | 插件不会被识别（登记时跳过） |
-| 标题/描述里带 HTML | 面板前端会转义，但请保持纯净文本 |
-| WebSocket 被拒 | 终端类 WS 需校验 Origin 与面板同源；参考 `plugins/terminal` |
+| 没监听 `$PLUGIN_PORT` | 核心等 6 秒端口未就绪就判启动失败，并杀掉进程 |
+| 忽略 SIGTERM | 3 秒后强杀，可能丢未落盘数据（Windows 上直接终止，无优雅窗口） |
+| `bind: 0.0.0.0` 且未加鉴权 | 端口直接暴露给网络——终端类插件务必保持 `127.0.0.1` |
+| 端口写死 | 用 `$PLUGIN_PORT`；写死会和端口池里其它插件撞车 |
+| manifest 缺 `name`/`command` | 插件不会被登记 |
+| **`name` 与目录名不一致** | 直接拒绝加载（0.3.12 起的硬校验） |
+| **Windows 上 `command` 少写 `.exe`** | 0.3.15 起核心有兜底，但正规做法是让打包脚本写好后缀 |
+| **以为 `auth: none` 能免登录** | 免面板登录只对核心白名单（目前仅 `mcp-agent` 的 `/mcp`）生效，第三方插件声明了也不会放行 |
+| **Windows 卸载报 `Access is denied`** | 0.3.15 前的 bug（进程未退出就删目录），升级即可；现会等进程真正退出并重试删除 |
+| **Windows 上 stop/restart 慢 3 秒** | 0.3.15 前的 bug（空等 SIGTERM 优雅窗口），现在 Windows 直接终止进程 |
+| WebSocket 被拒 | 终端类 WS 需校验 Origin；参考 `plugins/terminal`（还要求网关注入的 `X-Panel-Plugin`） |
 
 ### 5.11 安全须知
 
-- 面板与插件都以 **root** 运行，进程隔离 ≠ 安全沙箱：**安装任意插件 ≈ 交出 root**。
-- 插件默认只监听 `127.0.0.1`，外部流量必须走面板网关（登录后）——不要随意改成 `0.0.0.0`。
-- 插件页面输出的用户可控内容（文件名、日志等）渲染到 DOM 时要做转义，避免 XSS（面板前端用 `esc()` 的同一思路）。
+- 面板与插件都以**面板进程的权限**（通常 root）运行，进程隔离 ≠ 安全沙箱：**安装任意插件 ≈ 交出 root**。
+- 插件默认只监听 `127.0.0.1`，外部流量必须走面板网关（需登录）；不要把 `bind` 改成 `0.0.0.0` 图省事。
+- **免面板登录是白名单机制**：只有 `noAuthPlugins`（`internal/api/server.go`）里列出的插件、
+  且请求打到 `/p/<name>/mcp` 时，才跳过面板登录；此时插件**必须**自己校验 `Authorization: Bearer <token>`。
+  第三方插件不要指望靠 `auth: none` 变成公开端点。
+- **请求头是网关注入的**：`X-Panel-Plugin`、`X-Forwarded-Host`、`X-Forwarded-Proto` 由网关注入/覆盖，
+  客户端自带的 `X-Forwarded-For` 会被剥离，插件拿到的来源是真实对端。反过来说：**只有经网关**才有这些头，
+  如果有人绕过网关直连插件端口，这些头一律不可信。
+- 插件页面渲染用户可控内容（文件名、日志等）时必须转义，避免 XSS。
 - 分发插件包时提供 SHA256，安装方校验后使用。
+
+### 5.12 SDK 兼容性实测（v0.3.15）
+
+v0.3.15 用一个**从零写的第三方插件**（独立 go module、零依赖、只依赖标准库）跑通了整套契约，
+下面每条都是实测结论，不是设计意图：
+
+| 验证项 | 结果 |
+|---|---|
+| 编译独立插件并在 `plugins/<name>/bin/` 落盘 | ✅ `go build` 零依赖通过 |
+| 启动时自动登记（拷贝即安装） | ✅ 日志 `自动登记插件（拷贝即安装） plugin=sdkdemo version=1.0.0` |
+| `name` 与目录名不一致时被拒绝 | ✅ `跳过无法识别的插件目录`，且不出现在 `/api/plugins` |
+| 菜单注入（`menus[].title/icon/path/section`） | ✅ `/api/plugins` 返回完整菜单对象，侧边栏可见 |
+| 未登录访问 `/p/<name>/` | ✅ 401 JSON（面板登录校验生效） |
+| 登录后访问插件页面 | ✅ 200 `text/html`，冷启动约 0.5–1.0 秒 |
+| 插件自定义 API | ✅ `/p/<name>/api/ping` 200，`path` 已被改写成 `/api/ping` |
+| 注入头的正确性 | ✅ `x_panel_plugin=sdkdemo`、`x_forwarded=<面板 host>` |
+| 五个环境变量 | ✅ `PLUGIN_PORT`/`PLUGIN_BIND`/`PLUGIN_NAME`/`PANEL_HOME`/`IOTAPANEL_VERSION` 全部正确 |
+| 空闲退出（`IDLE_TIMEOUT=5s`） | ✅ 空闲 12 秒后 `running=false`；再访问自动冷启动（约 0.16 秒） |
+| `stop` / `start` API | ✅ 均 200 |
+| 插件日志接口 | ✅ 返回日志文本，含插件启动行 |
+| 卸载 | ✅ 目录与数据库记录都被清除（Windows 上也能删干净，见 5.10） |
+
+复现方式（不依赖任何测试框架）：
+
+```bash
+# 1. 按 5.2/5.4 建一个插件目录，编译出 bin/<name>
+# 2. 放进 PANEL_HOME/plugins/<name>/
+# 3. PANEL_HOME=/tmp/sdk LISTEN_ADDR=127.0.0.1:18799 ./bin/panel
+# 4. 令牌初始化 → 登录 → 打开 http://127.0.0.1:18799/p/<name>/
+```
 
 ---
 
@@ -501,34 +641,76 @@ curl -b <cookie> http://127.0.0.1:8787/api/hello
 
 ### 6.3 构建 / 打包 / CI
 
-- **`./build.sh`**：编译 `plugins/` 下所有插件（可用 `PLUGINS="hello"` 指定子集）→ gzip 压缩 → 写入 `internal/embed/plugins/` → 编译核心 → `bin/panel`。
-- **`./package.sh`**：按平台打包（linux-amd64/arm64、windows-amd64、darwin-amd64），版本号取自 `config.go` 的 `Version` 或 `--version`；产出 `dist/*.tar.gz` + `.sha256`。注意各平台插件清单不同（Windows 只有 hello，因为纯标准库）。
-- **CI**（`.github/workflows/build.yml`）：`./build.sh` → `go vet ./...` → `go test ./...`。推送后自动跑。
-- **注意**：`internal/embed/plugins/` 是构建产物（gitignore），`go test`/`go build` 前需要先跑一次 `./build.sh` 生成它。
+**`./build.sh`**（bash，Windows 用 Git Bash）
+
+1. 清空 `internal/embed/plugins/`；
+2. 遍历 `plugins/`（可用 `PLUGINS="hello mcp-agent"` 只编子集），`go build -trimpath -ldflags="-s -w"` → gzip → 只留 `.gz`；
+3. **目标是 Windows 时自动补 `.exe`**：产出 `bin/<name>.exe`，并把内嵌 manifest 的 `command` 行改写成 `bin/<name>.exe`
+   （不改写的话 Windows 上 exec 会报 `executable file not found`，插件页面固定 502）；
+4. 编译核心 → `bin/panel`。
+
+**`./package.sh`**：按平台交叉编译并打包，版本号取自 `config.Version` 或 `--version`。
+
+| 目标 | 内嵌插件 | 产物 |
+|---|---|---|
+| linux-amd64 / linux-arm64 | 六个全含（含 `terminal`） | `dist/iotapanel-<v>-linux-<arch>.tar.gz` + `.sha256`，含 `install.sh` |
+| darwin-amd64 | 六个全含 | 同上（无 `install.sh`） |
+| windows-amd64 | 五个（**不含 `terminal`**：Windows 无 PTY） | 同上（无 `install.sh`） |
+
+两个容易踩的点：
+
+- 打包前会自检 `install.sh` / `build.sh` / `package.sh` 是否含 **CRLF**，含则直接中止。
+  原因：`.gitattributes` 只约束 git 内部换行，管不到「工作区文件被原样 copy 进 tar」的情况；
+  带 CRLF 的 `install.sh` 在 Linux 上会报 `set: pipefail: invalid option name`。
+- 结尾「恢复本机平台产物」用 `go env GOOS/GOARCH` 判断，而不是 `uname`——否则在 Windows/macOS 开发机上
+  会留下一个跑不起来的 Linux 二进制。
+
+**CI**（`.github/workflows/build.yml`）：`./build.sh` → `go vet ./...` → `gofmt -l` 门禁 → `go test -race ./...`
+→ 六目标交叉编译（linux/darwin/windows × amd64/arm64）。
+
+**注意**：`internal/embed/plugins/` 是构建产物（gitignore），但目录里的 `.keep` 是**被跟踪的**——
+没有它，干净 clone 后 `go build ./...` 会因为 `go:embed all:plugins` 找不到目录而直接失败。
 
 ### 6.4 测试
 
 ```bash
-go test ./...          # 全量
-go test ./internal/auth ./internal/db   # 指定包
+go test ./...                                  # 全量单元/集成测试
+go test -count=1 ./internal/api ./internal/db  # 指定包
+go test -tags e2e -count=1 -v ./internal/e2e/  # 端到端：真编译、真起进程、真走令牌
+./scripts/e2e-plugins.sh                       # 六插件冒烟（bash）
 ```
 
-现有测试：`internal/auth`（口令哈希新旧格式、令牌签发/校验）、`internal/db`（用户/插件/会话 CRUD、.bak 回退、.tmp 清理）、`internal/api`（CSRF 同源判定、插件包解压防御）、`internal/plugins`（端口探测、日志轮转、端口分配、进程身份校验）。给新功能补测试时参考这些文件（同包测试可直接用未导出函数）。
+现有测试覆盖（0.3.15）：
+
+| 包 | 覆盖点 |
+|---|---|
+| `internal/auth` | 口令哈希新旧格式、令牌签发/校验/过期、JTI |
+| `internal/db` | 用户/插件/会话 CRUD、`.bak` 回退、`.tmp` 清理、会话修剪 |
+| `internal/api` | 初始化令牌流程、日志穿越、SSRF 校验、插件包解压防御、CSRF 同源、免登录白名单 |
+| `internal/gateway` | 路径改写、XFF 剥离、502 脱敏、flush 间隔、编码路径（用真子进程假插件） |
+| `internal/config` | 默认值、`.env` 优先、`PANEL_HOME` 二次定位、端口池校验、令牌幂等 |
+| `internal/plugins` | 端口探测、日志轮转、端口分配、进程身份校验、manifest 校验 |
+| `cmd/panel` | CLI 纯函数、`panel log -n`、帮助文本 |
+| `plugins/*` | terminal 的 Origin/环境变量、resource-monitor 的归一化、mcp-agent 的令牌/超时/回环、https-front 的证书与脱敏 |
 
 ### 6.5 发布流程（版本号 → 打包 → Release）
 
-1. **升版本号**：改 `internal/config/config.go` 的 `Version`，同步更新 README 中的下载链接版本。
-2. **自测**：`./build.sh && go vet ./... && go test ./...`。
-3. **打包**：`./package.sh`（或 `--targets` 指定平台）。
+1. **升版本号**：`internal/config/config.go` 的 `Version`；同步 `README.md` / `README.en.md` 里的下载链接与
+   `CHANGELOG.md` 顶部新增一节（写清「修复 / 变更 / 已知未做」）。
+2. **自测**：`./build.sh && go vet ./... && go test ./... && go test -tags e2e ./internal/e2e/`。
+3. **打包**：`./package.sh`（产物在 `dist/`，含 4 个 tar.gz + 4 个 `.sha256`）。
 4. **打 tag + 推送**：
 
 ```bash
-git add -A && git commit -m "feat/fix: ..."
+git add -A && git commit -m "fix(scope): ..."
 git push origin main
-git tag v0.3.2 && git push origin v0.3.2
+git tag -a v0.3.x -m "一句话说明本版重点"
+git push origin v0.3.x
 ```
 
-5. **发 Release**：GitHub → Releases → 新建 v0.x.y，把 `dist/` 下的 4 个 `.tar.gz` + 4 个 `.sha256` 全部作为附件上传（install.sh 会自动校验 SHA256）。
+5. **发 Release**：把 `dist/` 下 8 个文件全部作为资产上传。
+   GitHub **不允许同名资产重复上传**——如果要替换已经发布过的资产，必须先删旧资产再传（API：
+   `DELETE /repos/{owner}/{repo}/releases/assets/{id}`，上传走 `uploads.github.com/.../assets?name=...`）。
 6. 发布完**及时撤销**用过的 GitHub 令牌。
 
 ---
@@ -559,6 +741,74 @@ git tag v0.3.2 && git push origin v0.3.2
 **Q：改了核心代码但插件行为没变？**
 官方插件在 `plugins/` 源码树，改完必须重跑 `./build.sh`（会重新编译并内嵌插件包），只 `go build` 核心不会带上新插件。
 
+**Q：初始化向导要「初始化令牌」，去哪找？**
+
+未初始化时它由核心自动生成，放在 `<PANEL_HOME>/etc/.env` 的 `PANEL_SETUP_TOKEN` 一行：
+
+```bash
+grep PANEL_SETUP_TOKEN /data/panel/etc/.env      # 换成你的安装目录
+journalctl -u iotapanel -n 50 | grep setup_token # 或翻启动日志（只打印一次）
+```
+
+初始化完成后令牌立即作废；若面板数据被清空需要重新初始化，会重新生成新令牌。
+
+**Q：HTTPS / MCP 客户端连不上，报 `net::ERR_CERT_AUTHORITY_INVALID`？**
+
+这是 https-front 用「自签证书」时的必然结果：证书签发者（它自己）不在客户端的信任库里。三选一：
+
+1. 把 `<PANEL_HOME>/etc/https-front/cert.pem` 导入客户端/系统的受信任根证书（0.3.15 起的证书带 SAN，
+   覆盖本机 IP、主机名、localhost，导入后即可用 IP 访问）；
+2. 换成真证书：`mode: cert` 指向 certbot 等签发的 `fullchain.pem`/`privkey.pem`，或用 `mode: acme` 配合域名；
+3. 内网临时方案：面板改回 `LISTEN_ADDR=0.0.0.0:8787`，客户端用 `http://<IP>:8787/p/<插件>/mcp`（明文）。
+
+**Q：Windows 上插件一直 502，日志里是 `executable file not found`？**
+
+Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".exe"`，但正规做法是：
+内嵌打包时由 `./build.sh` 自动补后缀并改写 manifest；手工拷贝的插件请把 `command` 写成 `bin/xxx.exe`。
+
+**Q：Windows 上卸载插件报 `Access is denied`？**
+
+0.3.15 前的 bug：进程还没完全退出就删目录，Windows 锁文件导致失败。0.3.15 起会先轮询进程退出、
+再带重试删除；旧版本升级即可。
+
+**Q：Windows 上停止/重启插件要等 3 秒？**
+
+0.3.15 前的 bug：Windows 没有可捕获的 SIGTERM，旧代码仍空等 3 秒优雅窗口。现在 Windows 直接终止进程。
+
+**Q：设置了「空闲退出」但插件一直不退？**
+
+先确认设置页的值（`/api/settings` 的 `idle_timeout_minutes`）优先于 `.env`；`keepalive: true` 的插件永远不退。
+0.3.15 修了两个相关问题：从 0 改成非 0 时存量插件会补建计时器；计时器武装时扣除已空闲时间，
+不会再出现「5 分钟设置拖成 10 分钟」。
+
+---
+
+## 8. 关于 AI 辅助开发（重要声明）
+
+本项目在开发过程中**使用了 AI 编程助手协助**，并已在维护者审核下合并。具体范围与边界如下：
+
+**AI 参与了什么**
+
+- 代码审查与安全审计：对认证、CSRF、网关、插件安装、文件管理、终端等模块做逐条排查与修复建议；
+- 缺陷修复与重构：例如插件冷启动去全局锁、安装/写盘原子化、自签证书补 SAN、跨平台 `.exe` 与进程管理差异；
+- 测试补齐：单元测试、`gateway`/`config`/`cli` 从零补测，以及带 `e2e` 构建标签的端到端测试；
+- 文档撰写：README、本开发文档、CHANGELOG、插件 SDK 说明与实测记录。
+
+**没有委托给 AI 的部分**
+
+- 最终的合并决定、版本发布与线上部署；
+- 任何需要凭据的操作（GitHub 令牌、服务器密码）由维护者本人授权与掌控。
+
+**使用者需要知道的**
+
+1. **AI 写的代码同样可能有错。** 本项目不因为「有测试」就宣称无缺陷；请你自行审查、按需加固，
+   尤其在生产环境部署前做一次独立的安全评估。
+2. **提交历史里能看到痕迹。** 相关提交有明确的中文说明；发现问题欢迎开 issue。
+3. **许可证不受影响。** 项目仍为 Apache-2.0，AI 辅助不改变任何授权条款（见 [LICENSE](LICENSE)）。
+
+> 我们认为：把「用了 AI」写在明面上，比让人误以为这是一个纯人工逐行打磨的项目更诚实。
+> 如果你对某处实现有疑问，欢迎直接来问「这段为什么这么写」——文档里每处关键取舍都写了理由。
+
 ---
 
 ## 附录：官方插件清单（现成参考实现）
@@ -566,6 +816,8 @@ git tag v0.3.2 && git push origin v0.3.2
 | 插件 | 语言 | 亮点（值得抄的部分） |
 |---|---|---|
 | `hello` | Go | 最小插件骨架；`//go:embed` 前端；优雅退出 |
-| `file-manager` | Go | 文件浏览/上传/下载/编辑；`FM_ROOT` 限制根目录；相对路径 AJAX 范例 |
-| `resource-monitor` | Go | 读 `/proc` 做监控页；定时刷新 |
-| `terminal` | Go | WebSocket + PTY 网页终端；WS Origin 校验；前端 lib/ 静态资源引用 |
+| `file-manager` | Go | 文件浏览/上传/下载/编辑；`FM_ROOT` 限制根目录；符号链接解析；相对路径 AJAX 范例 |
+| `resource-monitor` | Go | 后台采集 + 原子快照（不再每请求 sleep）；按平台拆分采集实现 |
+| `terminal` | Go | WebSocket + PTY 网页终端；Origin + 网关注入头校验；子进程环境变量白名单 |
+| `https-front` | Go | TLS 反代；自签（带 SAN）/已有证书/ACME 三种模式；证书热加载 |
+| `mcp-agent` | Go | MCP Streamable HTTP；Bearer 令牌；命令超时与进程树回收；只读端点回环校验 |

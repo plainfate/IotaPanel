@@ -9,6 +9,10 @@
 
 > 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md)
 
+> 🤖 **AI 辅助开发声明**：本项目在开发过程中使用了 AI 编程助手参与代码审查、缺陷修复、测试补齐与文档撰写，
+> 所有改动均经维护者审核与测试验证后合并。AI 生成的代码同样可能出错，生产环境部署前请自行审查与评估；
+> 详细范围与边界见 [DEVELOPMENT.md 第 8 节](DEVELOPMENT.md#8-关于-ai-辅助开发重要声明)。
+
 > **极简微内核 + 进程级隔离 + 按需启动** 的 Linux 服务器应用框架。
 > 它不是传统面板，而是服务器领域的「Chrome 浏览器」——核心只负责开窗口（网关），网页（功能）由社区插件无限创造。
 

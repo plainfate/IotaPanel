@@ -6,6 +6,11 @@
 
 [Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
+> 🤖 **AI-assisted development disclosure**: parts of this project were built with the help of AI coding
+> assistants (code review, bug fixing, test coverage, documentation). Every change was reviewed and verified
+> by the maintainer before merging. AI-generated code can still be wrong — review it yourself before running
+> it in production. See [DEVELOPMENT.md §8](DEVELOPMENT.md#8-关于-ai-辅助开发重要声明) for the exact scope.
+
 > Current release: **v0.3.15** · building from source requires **Go 1.25+** · License: **Apache-2.0**
 
 ## What it is
