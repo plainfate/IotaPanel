@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# 定时任务插件：管理系统 crontab
+name: cron
+title: 定时任务
+version: 0.1.0
+author: IotaPanel 官方
+description: 管理系统 crontab：新建、编辑、启停、立即运行一次，并查看执行记录
+language: go
+command: bin/cron
+bind: 127.0.0.1
+keepalive: false
+menus:
+  - title: 定时任务
+    icon: ⏰
+    path: /
+    section: system

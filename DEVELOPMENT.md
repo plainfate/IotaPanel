@@ -828,3 +828,4 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 | `terminal` | Go | WebSocket + PTY 网页终端；Origin + 网关注入头校验；子进程环境变量白名单 |
 | `https-front` | Go | TLS 反代；自签（带 SAN）/已有证书/ACME 三种模式；证书热加载 |
 | `mcp-agent` | Go | MCP Streamable HTTP；Bearer 令牌；命令超时与进程树回收；只读端点回环校验 |
+| `cron` | Go | 管理系统 crontab：行尾标记区分面板/手工条目、人话时间描述与下次运行时间、立即运行一次 |

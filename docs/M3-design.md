@@ -435,7 +435,9 @@ type Backend interface {
 | 依赖系统二进制（mysql/nft/crontab） | 中 | 启动探测 + 页面明确说明 + 安装白名单包 |
 | 四个插件前端各写一份导致风格漂移 | 中 | 统一 CSS 变量 + 交互规范（§1.5），以 cron 为样板 |
 
-## 10. 需要你确认的两处细节
+## 10. 评审结论（2026-11-30 已确认）
 
-1. **firewall 是否要支持 NAT/端口转发**（v2 再说的建议是否接受）？
-2. **database 是否需要支持 PostgreSQL**（当前设计只做 MySQL/MariaDB，接口预留）？
+1. **firewall 不做 NAT/端口转发**：v1 只做「放行 / 拒绝 + 来源 IP 限制」，转发留到 v2。
+2. **database 只做 MySQL/MariaDB**：PostgreSQL 只在接口层预留（engine 字段），不实现。
+3. **docker 允许删除容器/镜像**：但必须手动输入容器名/镜像标签确认，并记审计（level=destructive）。
+4. 交互原则：**人性化、好用优先**——能用人话就别用术语，能预填就别让人手敲，出错要给下一步怎么做。

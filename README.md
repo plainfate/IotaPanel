@@ -154,10 +154,11 @@ cd iotapanel-0.3.16-darwin-amd64 && bin/panel
 | `resource-monitor` | ✅ | ⚠️ | ⚠️ | 依赖 `/proc`；macOS 部分指标缺失、Windows 磁盘容量不可采（接口返回 `degraded` 说明，其余指标正常） |
 | `https-front` | ✅ | ✅ | ✅ | TLS 反代与证书管理，纯标准库 |
 | `mcp-agent` | ✅ | ✅ | ✅ | Windows 下命令走 `cmd /c`，超时杀整棵进程树 |
+| `cron` | ✅ | ✅ | ⚠️ | 依赖系统 `crontab`；Windows 上没有 cron，页面会明确提示「当前平台不支持」 |
 | `terminal` | ✅ | ✅ | ❌ | 依赖伪终端（PTY）；Windows 无 PTY，页面会提示「请改用 SSH」 |
 
 > ⚠️ 不是故障：插件会返回明确的降级说明，页面照常打开，不会白屏或静默失败。
-> Windows 发布包因此只内嵌除 `terminal` 之外的五个插件。
+> Windows 发布包因此只内嵌除 `terminal` 之外的插件（当前为六个）。
 
 > ✅ **实机验证**：v0.3.16 已在 Debian 12 / arm64 环境跑通完整流程——首次初始化令牌 → 建号 → 令牌作废 → 登录 → 六个插件冷启动并逐页可达（单插件冷启动 130–160ms），核心与插件进程、端口映射清理均正常。
 
@@ -175,7 +176,7 @@ cd iotapanel-0.3.16-darwin-amd64 && bin/panel
 |---|---|---|
 | `iotapanel-<版本>-linux-amd64.tar.gz` | x86_64 Linux | 六个插件（含终端）+ install.sh |
 | `iotapanel-<版本>-linux-arm64.tar.gz` | ARM64 Linux | 六个插件（含终端）+ install.sh |
-| `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 五个插件（不含终端：无 PTY） |
+| `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 六个插件（不含 `terminal`：无 PTY） |
 | `iotapanel-<版本>-darwin-amd64.tar.gz` | x64 macOS | 六个插件（含终端） |
 
 > 安装方法见上文「3. 正式安装」；Windows / macOS 包不含 install.sh，解压后直接运行 `bin/panel(.exe)`，首次访问走 Web 初始化向导。

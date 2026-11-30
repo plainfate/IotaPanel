@@ -70,9 +70,9 @@ done
 #   - file-manager / resource-monitor / https-front / mcp-agent 三平台均可编译，且各自做了平台分支
 plugin_list() {
   case "$1" in
-    linux-*)   echo "file-manager resource-monitor hello terminal https-front mcp-agent" ;;
-    darwin-*)  echo "file-manager resource-monitor hello terminal https-front mcp-agent" ;;
-    windows-*) echo "file-manager resource-monitor hello https-front mcp-agent" ;;
+    linux-*)   echo "file-manager resource-monitor hello terminal https-front mcp-agent cron" ;;
+    darwin-*)  echo "file-manager resource-monitor hello terminal https-front mcp-agent cron" ;;
+    windows-*) echo "file-manager resource-monitor hello https-front mcp-agent cron" ;;
     *)         echo "file-manager resource-monitor hello" ;;
   esac
 }
@@ -135,7 +135,7 @@ echo ""
 HOST_OS="$(go env GOOS)"
 HOST_ARCH="$(go env GOARCH)"
 echo "==> 恢复本机平台 ($HOST_OS/$HOST_ARCH) 的 bin/panel …"
-GOOS="$HOST_OS" GOARCH="$HOST_ARCH" PLUGINS="file-manager resource-monitor hello terminal https-front mcp-agent" ./build.sh > /tmp/mp-build-native.log 2>&1 || {
+GOOS="$HOST_OS" GOARCH="$HOST_ARCH" PLUGINS="file-manager resource-monitor hello terminal https-front mcp-agent cron" ./build.sh > /tmp/mp-build-native.log 2>&1 || {
   echo "    警告: 本机平台构建失败，日志见 /tmp/mp-build-native.log" >&2
   tail -5 /tmp/mp-build-native.log >&2 || true
 }
