@@ -7,7 +7,7 @@
 > 📌 本项目即 **MicroPanel** 的更名版：原名 MicroPanel（[github.com/plainfate/IotaPanel](https://github.com/plainfate/IotaPanel)），现更名为 **IotaPanel**，遵循 Apache-2.0 许可证。
 > 安装包随更名同步改为 `iotapanel-*`（新版本发布后下载链接生效）。
 
-> 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md)
+> 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md) · [M3 设计稿（0.4.0 插件生态）](docs/M3-design.md)
 
 > 🤖 **AI 辅助开发声明**：本项目在开发过程中使用了 AI 编程助手参与代码审查、缺陷修复、测试补齐与文档撰写，
 > 所有改动均经维护者审核与测试验证后合并。AI 生成的代码同样可能出错，生产环境部署前请自行审查与评估；
