@@ -11,74 +11,106 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>定时任务</title>
 <style>
+  /* 与面板主体同一套莫奈配色：iframe 读不到父页面变量，所以把四套色板原样搬过来，
+     再由脚本按 localStorage 里的 mp-theme 选中（同源，可直接读）。 */
   :root {
-    --bg: var(--bg, #0f1115); --panel: var(--panel-2, #161a22);
-    --border: var(--border, #2a3140); --text: var(--text, #e6e8ee);
-    --muted: var(--muted, #8b93a3); --accent: var(--accent, #3b82f6);
-    --ok: var(--ok, #4ade80); --warn: var(--warn, #fbbf24); --err: var(--err, #f87171);
+    --bg: #f6f4ef; --bg-2: #efece3; --panel: #ffffff; --panel-2: #f1f2ec;
+    --border: #e3ddd0; --text: #3d3a33; --muted: #8b8678;
+    --accent: #7d9b76; --accent-hi: #5e7f58; --accent-soft: rgba(125,155,118,.13);
+    --ok: #7fa05e; --warn: #d9a441; --danger: #c2715f;
+    --radius: 12px; --shadow: 0 6px 24px rgba(92,82,60,.09);
   }
+  body[data-theme="ocean"] {
+    --bg: #f2f5f7; --bg-2: #e9eef2; --panel-2: #eef3f6; --border: #dde4e9;
+    --text: #33393f; --muted: #7e8a94;
+    --accent: #7d9db5; --accent-hi: #5b7f99; --accent-soft: rgba(125,157,181,.13);
+    --ok: #6f9a8e; --warn: #cfa94b; --danger: #b9796b;
+    --shadow: 0 6px 24px rgba(60,74,88,.09);
+  }
+  body[data-theme="rose"] {
+    --bg: #faf5f2; --bg-2: #f4ebe6; --panel-2: #f8f0ec; --border: #e8dcd5;
+    --text: #443a36; --muted: #9a847c;
+    --accent: #b5737a; --accent-hi: #94555c; --accent-soft: rgba(181,115,122,.13);
+    --ok: #8fa06b; --warn: #d9a441; --danger: #c46a5a;
+    --shadow: 0 6px 24px rgba(110,70,60,.09);
+  }
+  body[data-theme="lilac"] {
+    --bg: #f6f4f9; --bg-2: #eeebf3; --panel-2: #f3f0f8; --border: #e3deec;
+    --text: #3b3745; --muted: #8b839a;
+    --accent: #8d7ba8; --accent-hi: #6d5c8c; --accent-soft: rgba(141,123,168,.13);
+    --ok: #7a9b7a; --warn: #d5a24e; --danger: #bd7a70;
+    --shadow: 0 6px 24px rgba(70,60,92,.09);
+  }
+
   * { box-sizing: border-box; }
   body { margin: 0; padding: 20px 22px 40px; background: var(--bg); color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
-  h1 { font-size: 19px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+  h1 { font-size: 19px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; color: var(--text); }
   .sub { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
   .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-  .pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--muted); background: var(--panel); }
-  .pill.ok { color: var(--ok); border-color: rgba(74,222,128,.35); }
-  .pill.err { color: var(--err); border-color: rgba(248,113,113,.35); }
+  .pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px;
+    color: var(--muted); background: var(--panel); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--accent-soft); }
+  .pill.err { color: var(--danger); border-color: var(--danger); background: rgba(194,113,95,.10); }
   .btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 9px;
-    padding: 7px 13px; font-size: 13px; cursor: pointer; }
-  .btn:hover { border-color: var(--accent); }
+    padding: 7px 13px; font-size: 13px; cursor: pointer; transition: .15s; }
+  .btn:hover { border-color: var(--accent); color: var(--accent-hi); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .btn.danger { color: var(--err); border-color: rgba(248,113,113,.4); }
+  .btn.primary:hover { background: var(--accent-hi); color: #fff; }
+  .btn.danger { color: var(--danger); border-color: rgba(194,113,95,.45); background: var(--panel); }
+  .btn.danger:hover { background: rgba(194,113,95,.10); border-color: var(--danger); color: var(--danger); }
   .btn.sm { padding: 4px 9px; font-size: 12px; }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
   .task { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: start;
     padding: 12px 0; border-bottom: 1px dashed var(--border); }
   .task:last-child { border-bottom: none; }
-  .task .human { font-weight: 600; font-size: 14.5px; }
-  .task .meta { color: var(--muted); font-size: 12.5px; margin-top: 3px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .task .human { font-weight: 600; font-size: 14.5px; color: var(--text); }
+  .task .meta { color: var(--muted); font-size: 12.5px; margin-top: 4px; display: flex; gap: 14px; flex-wrap: wrap; }
   .task code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
-    background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px;
-    word-break: break-all; }
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 7px;
+    color: var(--text); word-break: break-all; }
   .task .ops { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .switch { position: relative; display: inline-block; width: 38px; height: 21px; margin-top: 2px; }
   .switch input { opacity: 0; width: 0; height: 0; }
-  .slider { position: absolute; inset: 0; background: #333a48; border-radius: 999px; cursor: pointer; transition: .15s; }
+  .slider { position: absolute; inset: 0; background: #cdc7b8; border-radius: 999px; cursor: pointer; transition: .15s; }
   .slider:before { content: ""; position: absolute; height: 15px; width: 15px; left: 3px; top: 3px;
-    background: #fff; border-radius: 50%; transition: .15s; }
+    background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
   .switch input:checked + .slider { background: var(--ok); }
   .switch input:checked + .slider:before { transform: translateX(17px); }
   .disabled .human, .disabled code { opacity: .55; }
-  .ext { color: var(--muted); }
   .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.9; }
-  .mask { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .mask { position: fixed; inset: 0; background: rgba(61,58,51,.35); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 20px; }
   .mask.show { display: flex; }
-  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 620px;
-    max-height: 88vh; overflow: auto; padding: 20px 22px; }
-  .modal h2 { font-size: 16px; margin: 0 0 4px; }
-  .modal .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 16px; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%;
+    max-width: 620px; max-height: 88vh; overflow: auto; padding: 20px 22px; box-shadow: var(--shadow); }
+  .modal h2 { font-size: 16px; margin: 0 0 4px; color: var(--text); }
+  .modal .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 16px; line-height: 1.7; }
   .field { margin-bottom: 14px; }
   .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
   .field input[type=text], .field input[type=number], .field input[type=time], .field select, .field textarea {
-    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 9px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; }
+    width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; outline: none; }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .field textarea { font-family: ui-monospace, Menlo, monospace; resize: vertical; min-height: 62px; }
   .row { display: flex; gap: 10px; }
   .row > * { flex: 1; }
-  .preview { background: var(--bg); border: 1px dashed var(--border); border-radius: 9px; padding: 10px 12px;
-    font-size: 13px; margin-bottom: 14px; line-height: 1.7; }
+  .preview { background: var(--accent-soft); border: 1px dashed var(--accent); border-radius: 9px;
+    padding: 10px 12px; font-size: 13px; margin-bottom: 14px; line-height: 1.7; color: var(--text); }
+  .preview code { background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
   .preview .warn { color: var(--warn); }
-  .preview .bad { color: var(--err); }
+  .preview .bad { color: var(--danger); }
   .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-  pre.out { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 12px;
-    font-size: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all; margin: 0; }
-  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: #1f2632;
-    border: 1px solid var(--border); color: var(--text); padding: 10px 16px; border-radius: 10px;
-    font-size: 13px; opacity: 0; transition: .2s; pointer-events: none; z-index: 60; }
-  #toast.show { opacity: 1; }
-  #toast.err { border-color: rgba(248,113,113,.5); color: var(--err); }
+  pre.out { background: var(--bg-2); border: 1px solid var(--border); border-radius: 9px; padding: 12px;
+    font-size: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    margin: 0; color: var(--text); }
+  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--text);
+    color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0;
+    transition: .2s; pointer-events: none; z-index: 60; box-shadow: var(--shadow); }
+  #toast.show { opacity: .95; }
+  #toast.err { background: var(--danger); }
 </style>
 </head>
 <body>
@@ -102,7 +134,7 @@
 <div class="card" id="logs-card">
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
     <b style="font-size:14px">最近执行记录</b>
-    <span class="pill" id="log-source"></span>
+    <span class="pill" id="log-source" hidden></span>
     <span style="flex:1"></span>
     <button class="btn sm" id="btn-log-refresh">刷新</button>
   </div>
@@ -196,8 +228,22 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
+
+// 与面板主体保持一致的主题（同源，可直接读 localStorage）
+(function initTheme() {
+  const t = localStorage.getItem('mp-theme') || 'sage';
+  document.body.dataset.theme = ['sage','ocean','rose','lilac'].includes(t) ? t : 'sage';
+})();
 let entries = [];
 let editingId = null;
+
+// 空值标签直接隐藏，避免界面上出现两个「空胶囊」
+function setPill(id, text) {
+  const el = $(id);
+  if (!text) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = text;
+}
 
 function toast(msg, isErr) {
   const el = $('#toast');
@@ -229,15 +275,20 @@ async function load() {
     if (!d.supported) {
       $('#pill-cron').textContent = '系统 cron 不可用';
       $('#pill-cron').className = 'pill err';
+      // 没有 cron 时：新建按钮、时区、统计都没意义，全部隐藏，只留说明
+      $('#btn-add').hidden = true;
+      setPill('#pill-tz', '');
+      setPill('#pill-stats', '');
       card.innerHTML = '<div class="empty">这台机器上没有可用的 cron。<br>' +
         esc(d.reason || '') + '</div>';
       return;
     }
     $('#pill-cron').textContent = '系统 cron 可用';
     $('#pill-cron').className = 'pill ok';
-    $('#pill-tz').textContent = '时区 ' + (d.timezone || '');
+    $('#btn-add').hidden = false;
+    setPill('#pill-tz', d.timezone ? '时区 ' + d.timezone : '');
     const st = d.stats || {};
-    $('#pill-stats').textContent = `共 ${st.total || 0} 条 · 面板管理 ${st.managed || 0} · 手工 ${st.external || 0}` + (st.disabled ? ` · 停用 ${st.disabled}` : '');
+    setPill('#pill-stats', `共 ${st.total || 0} 条 · 面板管理 ${st.managed || 0} · 手工 ${st.external || 0}` + (st.disabled ? ` · 停用 ${st.disabled}` : ''));
     entries = d.entries || [];
     render();
   } catch (e) {
@@ -438,7 +489,7 @@ async function save() {
 async function loadLogs() {
   try {
     const d = await api('api/logs?tail=80');
-    $('#log-source').textContent = d.source || '';
+    setPill('#log-source', d.source || '');
     $('#logs').textContent = (d.lines && d.lines.length) ? d.lines.join('\n') : (d.reason || '暂无记录');
   } catch (e) { $('#logs').textContent = '读取失败：' + e.message; }
 }
