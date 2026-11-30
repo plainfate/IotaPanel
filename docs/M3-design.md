@@ -73,9 +73,15 @@
 
 ### 1.5 前端约定
 
-- 每个插件自带一份 CSS/JS（已定），但**必须**用面板同一套 CSS 变量（`--bg/--panel/--border/--accent/--muted/--ok/--warn/--err`），保证换主题时颜色一致。
+- 每个插件自带一份 CSS/JS（已定），但**必须**用面板同一套 CSS 变量（`--bg/--panel/--border/--accent/--muted/--ok/--warn/--danger`），保证换主题时颜色一致。
+- **主题必须跟着面板走**：插件页面在 iframe 里，**读不到父页面的 CSS 变量**（iframe 有独立的样式作用域）。
+  正确做法是：把面板 `internal/embed/web/css/app.css` 里的四套色板（sage / ocean / rose / lilac）
+  **整段复制**到插件页，并在脚本开头用 `localStorage.getItem('mp-theme')`（同源可直接读）设置
+  `document.body.dataset.theme`。**禁止**写深色兜底值——面板是暖米色浅色主题，深色兜底会让整页发黑。
+  > 这条是踩坑记：cron 第一版用了 `#0f1115` 兜底，结果在浅色面板里像换了个主题，被用户投诉。
 - 所有 AJAX 用相对路径（`api/...`），与现有插件一致。
 - 表格/表单/确认弹窗/倒计时条各自实现，但交互统一：确认弹窗必须显示「将执行什么」，倒计时条必须有「保持生效」主按钮。
+- 视觉基线以 `plugins/cron/web/index.html` 为准（白色卡片 + 暖米底色 + 鼠尾草绿主色 + 圆角 12px + 轻阴影）。
 
 ### 1.6 测试约定
 
