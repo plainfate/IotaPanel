@@ -57,7 +57,30 @@ const (
 	maxTail     = 2000
 )
 
-var home = os.Getenv("PANEL_HOME")
+// home 是面板目录（PANEL_HOME）。生产里启动时设一次就再不改，但测试会临时替换它，
+// 而审计是在**后台任务协程**里写的（jobs.go 的 st.start 起了 goroutine）——
+// 「写 home」与「读 home」必须互斥，否则测试结束时的 Cleanup 会和一个还没跑完的
+// compose 任务撞上。CI 的 `go test -race` 就是这么抓到这条 data race 的。
+var (
+	homeMu sync.RWMutex
+	home   = os.Getenv("PANEL_HOME")
+)
+
+// panelHome 返回当前面板目录（并发安全）。
+func panelHome() string {
+	homeMu.RLock()
+	defer homeMu.RUnlock()
+	return home
+}
+
+// setPanelHome 改面板目录并返回旧值；只该在启动或测试里调用。
+func setPanelHome(dir string) string {
+	homeMu.Lock()
+	defer homeMu.Unlock()
+	old := home
+	home = dir
+	return old
+}
 
 // server 是插件的全部状态。
 //
@@ -98,9 +121,10 @@ func writeText(w http.ResponseWriter, code int, body string) {
 // auditIP 追加一行审计日志（格式见设计稿 §1.2）。
 // 审计写失败绝不影响主流程，但会打到插件日志里——面板的核心承诺是「操作有记录」。
 func auditIP(ip, action, level, target, result, detail string) {
-	// 只读一次 home：分两次读的话，两次之间被别人改掉就会得到一个相对路径，
-	// 结果是在进程当前目录里凭空冒出一个 logs/（测试里真撞到过）。
-	root := home
+	// 只读一次 home（经锁）：分两次读的话，两次之间被别人改掉就会得到一个相对路径，
+	// 结果是在进程当前目录里凭空冒出一个 logs/（测试里真撞到过）；
+	// 而这里通常跑在后台任务协程里，读必须与「测试替换 home」互斥。
+	root := panelHome()
 	if root == "" {
 		return
 	}
@@ -937,21 +961,22 @@ func main() {
 	path, _ := exec.LookPath("docker")
 	// 探测一次 compose 形态：老发行版（如 174 上的 Armbian）只有独立可执行文件 docker-compose，
 	// 硬用 `docker compose` 会让整套 compose 功能在那些机器上直接不可用。
-	composeKind, composeV1Path = detectCompose(path)
+	kind, v1 := detectCompose(path)
+	setComposeCmd(kind, v1)
 	composeHow := "docker compose"
-	if composeKind == composeV1 {
-		composeHow = composeV1Path
+	if kind == composeV1 {
+		composeHow = v1
 	}
 	srv := &server{
 		run:        execRunner{path: path},
-		composeDir: composeRoot(home),
+		composeDir: composeRoot(panelHome()),
 		jobs:       newJobStore(),
 	}
 
 	addr := net.JoinHostPort(bind, port)
 	httpSrv := &http.Server{Addr: addr, Handler: srv.routes(), ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("[%s] 就绪: %s（docker: %q，compose: %s，compose 目录: %s，面板目录: %s）",
-		pluginName, addr, path, composeHow, srv.composeDir, home)
+		pluginName, addr, path, composeHow, srv.composeDir, panelHome())
 	if err := httpSrv.ListenAndServe(); err != nil {
 		log.Fatalf("[%s] 监听失败: %v", pluginName, err)
 	}

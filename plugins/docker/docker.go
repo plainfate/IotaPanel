@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -349,10 +350,27 @@ const (
 	composeV1        // docker-compose ...（独立可执行文件）
 )
 
+// 这两项由启动时的探测写入，之后只读；但测试会临时改写它们，
+// 而 compose 任务跑在后台协程里 —— 与 home 同理，读写都要过锁，否则 -race 会报。
 var (
+	composeMu     sync.RWMutex
 	composeKind   = composeV2
 	composeV1Path string
 )
+
+// setComposeCmd 记录「compose 怎么调」；只该在启动或测试里调用。
+func setComposeCmd(kind int, v1Path string) {
+	composeMu.Lock()
+	defer composeMu.Unlock()
+	composeKind, composeV1Path = kind, v1Path
+}
+
+// currentCompose 返回当前 compose 形态（并发安全）。
+func currentCompose() (int, string) {
+	composeMu.RLock()
+	defer composeMu.RUnlock()
+	return composeKind, composeV1Path
+}
 
 // composeProbeTimeout 是探测 compose 形态的超时：只是跑一次 `version`，不该拖住启动。
 const composeProbeTimeout = 5 * time.Second
@@ -364,8 +382,9 @@ const composeProbeTimeout = 5 * time.Second
 // 抽成纯函数，是为了能直接断言「同一份 plan 在两种机器上分别落到哪条命令」，
 // 不必真的去装一份 docker-compose。
 func composeExec(argv []string) (bin string, args []string) {
-	if composeKind == composeV1 && composeV1Path != "" && len(argv) > 0 && argv[0] == composeSubcmd {
-		return composeV1Path, argv[1:]
+	kind, v1Path := currentCompose()
+	if kind == composeV1 && v1Path != "" && len(argv) > 0 && argv[0] == composeSubcmd {
+		return v1Path, argv[1:]
 	}
 	return "", argv
 }

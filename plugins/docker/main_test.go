@@ -170,12 +170,14 @@ func doJSON(t *testing.T, s *server, method, target, body string) (*httptest.Res
 }
 
 // setHome 把审计目录指到临时目录（audit 每次现算 path，所以改 home 立刻生效）。
+//
+// 走 setPanelHome 而不是直接赋值：审计可能由后台任务协程写，
+// 直接赋值会和它撞上（CI 的 go test -race 抓到过）。
 func setHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	old := home
-	home = dir
-	t.Cleanup(func() { home = old })
+	old := setPanelHome(dir)
+	t.Cleanup(func() { setPanelHome(old) })
 	return dir
 }
 
@@ -1314,8 +1316,8 @@ func imageQuery(s string) string {
 // 硬调 `docker compose -f …` 会回 "unknown shorthand flag: 'f' in -f"，
 // 于是整套 compose 功能在真机上等于不存在（本地测试全绿也发现不了）。
 func TestComposeExecPicksInstalledCompose(t *testing.T) {
-	oldKind, oldPath := composeKind, composeV1Path
-	t.Cleanup(func() { composeKind, composeV1Path = oldKind, oldPath })
+	oldKind, oldPath := currentCompose()
+	t.Cleanup(func() { setComposeCmd(oldKind, oldPath) })
 
 	argv := planComposePS("/p/compose/app/docker-compose.yml")
 	if len(argv) < 2 || argv[0] != composeSubcmd || argv[1] != "-f" {
@@ -1323,7 +1325,7 @@ func TestComposeExecPicksInstalledCompose(t *testing.T) {
 	}
 
 	// 新版（docker compose）：保持走 docker，不换可执行文件
-	composeKind, composeV1Path = composeV2, ""
+	setComposeCmd(composeV2, "")
 	if bin, args := composeExec(argv); bin != "" {
 		t.Errorf("v2 不该换可执行文件，实际 %q", bin)
 	} else if strings.Join(args, " ") != strings.Join(argv, " ") {
@@ -1334,7 +1336,7 @@ func TestComposeExecPicksInstalledCompose(t *testing.T) {
 	}
 
 	// 旧版（docker-compose）：换成独立可执行文件，并去掉开头的 compose 段
-	composeKind, composeV1Path = composeV1, "/usr/bin/docker-compose"
+	setComposeCmd(composeV1, "/usr/bin/docker-compose")
 	bin, args := composeExec(argv)
 	if bin != "/usr/bin/docker-compose" {
 		t.Fatalf("v1 应改用 docker-compose，实际 %q", bin)
@@ -1347,13 +1349,13 @@ func TestComposeExecPicksInstalledCompose(t *testing.T) {
 	}
 
 	// 探测不到 docker-compose 时不能把 argv 改坏
-	composeKind, composeV1Path = composeV1, ""
+	setComposeCmd(composeV1, "")
 	if bin, _ := composeExec(argv); bin != "" {
 		t.Errorf("没探测到 docker-compose 时不该改写，实际 %q", bin)
 	}
 
 	// 非 compose 的子命令一律不受影响
-	composeKind, composeV1Path = composeV1, "/usr/bin/docker-compose"
+	setComposeCmd(composeV1, "/usr/bin/docker-compose")
 	if bin, _ := composeExec([]string{"ps", "--format", "{{json .}}"}); bin != "" {
 		t.Errorf("非 compose 命令不该被改写，实际 %q", bin)
 	}
