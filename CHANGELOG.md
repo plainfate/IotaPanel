@@ -3,7 +3,7 @@
 本文件记录 IotaPanel 的版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 `主版本.次版本.修订号`。
 
-## [未发布]
+## [0.5.0] - 2026-12-06
 
 ### M3 首个插件：`cron`（定时任务）
 

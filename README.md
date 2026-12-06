@@ -74,24 +74,24 @@ PANEL_HOME=/tmp/mp-dev ./bin/panel
 
 **第 1 步：下载对应架构的安装包**
 下面以 Linux ARM64 为例。其他平台把文件名换成：
-- Linux x86_64 → `iotapanel-0.3.16-linux-amd64.tar.gz`
-- Windows → `iotapanel-0.3.16-windows-amd64.tar.gz`
-- macOS → `iotapanel-0.3.16-darwin-amd64.tar.gz`
+- Linux x86_64 → `iotapanel-0.5.0-linux-amd64.tar.gz`
+- Windows → `iotapanel-0.5.0-windows-amd64.tar.gz`
+- macOS → `iotapanel-0.5.0-darwin-amd64.tar.gz`
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.16/iotapanel-0.3.16-linux-arm64.tar.gz
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-arm64.tar.gz
 ```
 
 **第 2 步：解压**
 
 ```bash
-tar xzf iotapanel-0.3.16-linux-arm64.tar.gz
+tar xzf iotapanel-0.5.0-linux-arm64.tar.gz
 ```
 
 **第 3 步：进入解压目录**
 
 ```bash
-cd iotapanel-0.3.16-linux-arm64
+cd iotapanel-0.5.0-linux-arm64
 ```
 
 **第 4 步：运行安装脚本**（默认装到 /data/panel 并注册 systemd 自动启动）
@@ -117,22 +117,22 @@ git clone https://github.com/plainfate/IotaPanel.git && cd IotaPanel
 **再执行一行安装**（Linux，两种架构任选其一）：
 
 ```bash
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.3.16/iotapanel-0.3.16-linux-arm64.tar.gz   # ARM64
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.3.16/iotapanel-0.3.16-linux-amd64.tar.gz   # x86_64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-arm64.tar.gz   # ARM64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-amd64.tar.gz   # x86_64
 ```
 
 Windows / macOS 包内**没有 install.sh**，需手动解压后直接运行：
 
 ```bash
 # Windows x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.16/iotapanel-0.3.16-windows-amd64.tar.gz
-tar xzf iotapanel-0.3.16-windows-amd64.tar.gz   # 或右键「全部解压」
-cd iotapanel-0.3.16-windows-amd64 && bin\panel.exe
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-windows-amd64.tar.gz
+tar xzf iotapanel-0.5.0-windows-amd64.tar.gz   # 或右键「全部解压」
+cd iotapanel-0.5.0-windows-amd64 && bin\panel.exe
 
 # macOS x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.16/iotapanel-0.3.16-darwin-amd64.tar.gz
-tar xzf iotapanel-0.3.16-darwin-amd64.tar.gz
-cd iotapanel-0.3.16-darwin-amd64 && bin/panel
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-darwin-amd64.tar.gz
+tar xzf iotapanel-0.5.0-darwin-amd64.tar.gz
+cd iotapanel-0.5.0-darwin-amd64 && bin/panel
 ```
 
 #### 方式三：本地构建后安装（仅开发者/内测）
@@ -155,19 +155,26 @@ cd iotapanel-0.3.16-darwin-amd64 && bin/panel
 | `https-front` | ✅ | ✅ | ✅ | TLS 反代与证书管理，纯标准库 |
 | `mcp-agent` | ✅ | ✅ | ✅ | Windows 下命令走 `cmd /c`，超时杀整棵进程树 |
 | `cron` | ✅ | ✅ | ⚠️ | 依赖系统 `crontab`；Windows 上没有 cron，页面会明确提示「当前平台不支持」 |
+| `firewall` | ✅ | ⚠️ | ⚠️ | 需要 `ufw` / `nft` / `iptables` / `firewalld` 之一，都是 Linux 才有的东西；其它平台页面显示「当前平台不支持」 |
+| `database` | ✅ | ⚠️ | ⚠️ | 走 `mysql` / `mysqldump` 命令行；客户端不存在时页面说明要装 `default-mysql-client` |
+| `docker` | ✅ | ⚠️ | ⚠️ | 需要 `docker` CLI；compose 需要 `docker compose`(v2) 或 `docker-compose`(v1)，启动时自动探测 |
 | `terminal` | ✅ | ✅ | ❌ | 依赖伪终端（PTY）；Windows 无 PTY，页面会提示「请改用 SSH」 |
 
 > ⚠️ 不是故障：插件会返回明确的降级说明，页面照常打开，不会白屏或静默失败。
-> Windows 发布包因此只内嵌除 `terminal` 之外的插件（当前为六个）。
+> 发布包内嵌的插件集按平台裁剪：**Linux 10 个、macOS 7 个**（不含 firewall / database / docker）、
+> **Windows 6 个**（再排除 `terminal`）。
 
-> ✅ **实机验证**：v0.3.16 已在 Debian 12 / arm64 环境跑通完整流程——首次初始化令牌 → 建号 → 令牌作废 → 登录 → 六个插件冷启动并逐页可达（单插件冷启动 130–160ms），核心与插件进程、端口映射清理均正常。
+> ✅ **实机验证**：v0.5.0 在 Debian 12 / arm64（真实的 192.168.31.174）上跑通了 `firewall` / `database` / `docker`
+> 三个新插件的完整流程——防火墙在 nft 后端新增规则、确认保持、手动回滚、超时自动回滚；数据库连真实 MariaDB 10.11
+> 做连接测试、只读查询、写模式库名确认、备份与恢复；Docker 拉镜像、建临时容器、按名字删除（对正在跑的业务容器发删除请求被拦住）。
+> 系统原有防火墙规则、SSH 连接与线上容器全程未受影响。
 
 ### 4. 打包与发布（多平台）
 
 ```bash
 ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 darwin-amd64
 ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
-./package.sh --version 0.3.16              # 自定义版本号
+./package.sh --version 0.5.0              # 自定义版本号
 ```
 
 产物（`dist/`，附 `.sha256`）：

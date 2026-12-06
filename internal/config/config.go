@@ -34,7 +34,7 @@ import (
 // Version 面板核心版本号（可用 ldflags 覆盖）。
 // 0.3.15：初始化向导需一次性令牌、插件安装通道加固、密钥不再透传给插件、
 // 插件层三平台（Linux/macOS/Windows）可编译。
-const Version = "0.3.16"
+const Version = "0.5.0"
 
 type Config struct {
 	Home        string        // PANEL_HOME 安装目录（用户自定义，不强制 /opt）

@@ -11,7 +11,7 @@
 > by the maintainer before merging. AI-generated code can still be wrong — review it yourself before running
 > it in production. See [DEVELOPMENT.md §8](DEVELOPMENT.md#8-关于-ai-辅助开发重要声明) for the exact scope.
 
-> Current release: **v0.3.16** · building from source requires **Go 1.25+** · License: **Apache-2.0**
+> Current release: **v0.5.0** · building from source requires **Go 1.25+** · License: **Apache-2.0**
 
 ## What it is
 
@@ -74,9 +74,9 @@ Match the archive to the server CPU (`x86_64` → `linux-amd64`, `aarch64`/`arm6
 `linux-arm64`); the panel does not detect the architecture for you.
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.3.16/iotapanel-0.3.16-linux-amd64.tar.gz
-tar xzf iotapanel-0.3.16-linux-amd64.tar.gz
-cd iotapanel-0.3.16-linux-amd64 && bash install.sh -d /data/panel --port 8787
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-amd64.tar.gz
+tar xzf iotapanel-0.5.0-linux-amd64.tar.gz
+cd iotapanel-0.5.0-linux-amd64 && bash install.sh -d /data/panel --port 8787
 ```
 
 `install.sh` verifies the published `.sha256` when available and runs the binary's `-version`
@@ -90,7 +90,7 @@ ship no `install.sh`: extract and run `bin/panel.exe` / `bin/panel`.
 ```bash
 ./package.sh                                     # linux-amd64 linux-arm64 windows-amd64 darwin-amd64
 ./package.sh --targets linux-amd64,linux-arm64   # selected targets only
-./package.sh --version 0.3.16                    # custom version string
+./package.sh --version 0.5.0                    # custom version string
 ```
 
 Artifacts land in `dist/` with a `.sha256` file. Linux and macOS archives embed all six plugins;
@@ -271,11 +271,15 @@ platform capabilities:
 | `resource-monitor` | ✅ | ⚠️ | ⚠️ | relies on `/proc`; some metrics missing on macOS, disk capacity not collectable on Windows (API returns a `degraded` note, other metrics work) |
 | `https-front` | ✅ | ✅ | ✅ | TLS reverse proxy and certificate management, standard library only |
 | `mcp-agent` | ✅ | ✅ | ✅ | on Windows commands go through `cmd /c`, and timeouts kill the whole process tree |
+| `cron` | ✅ | ✅ | ⚠️ | needs the system `crontab`; Windows has no cron, so the page says the platform is unsupported |
+| `firewall` | ✅ | ⚠️ | ⚠️ | needs one of `ufw` / `nft` / `iptables` / `firewalld` — Linux-only tools; other platforms show "unsupported platform" |
+| `database` | ✅ | ⚠️ | ⚠️ | drives the `mysql` / `mysqldump` CLI; without a client the page tells you to install `default-mysql-client` |
+| `docker` | ✅ | ⚠️ | ⚠️ | needs the `docker` CLI; compose works with either `docker compose` (v2) or `docker-compose` (v1), probed at startup |
 | `terminal` | ✅ | ✅ | ❌ | needs a pseudo-terminal (PTY). **Windows has no PTY**, so the feature cannot work there — the page says so and suggests SSH instead |
 
 > ⚠️ Not a failure: the affected plugin returns an explicit degraded notice and the page still
-> opens, nothing fails silently. Hence the **Windows release package embeds five plugins** (all
-> except `terminal`); the Linux and macOS packages embed all six.
+> opens, nothing fails silently. Release packages embed a per-platform subset: **Linux 10 plugins,
+> macOS 7** (without firewall / database / docker) and **Windows 6** (also without `terminal`).
 
 ## License
 
