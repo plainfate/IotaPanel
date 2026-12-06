@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (C) 2026 plainfate <https://github.com/plainfate>
+  Docker 管理器页面：容器 / 镜像 / 卷 / 网络 / compose 项目。
+  设计原则：能用人话就不用术语；危险操作先把「将执行什么」摆出来；删除必须手打名字。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker 管理</title>
+<style>
+  /* 与面板主体同一套莫奈配色：iframe 读不到父页面变量，所以把四套色板原样搬过来，
+     再由脚本按 localStorage 里的 mp-theme 选中（同源，可直接读）。 */
+  :root {
+    --bg: #f6f4ef; --bg-2: #efece3; --panel: #ffffff; --panel-2: #f1f2ec;
+    --border: #e3ddd0; --text: #3d3a33; --muted: #8b8678;
+    --accent: #7d9b76; --accent-hi: #5e7f58; --accent-soft: rgba(125,155,118,.13);
+    --ok: #7fa05e; --warn: #d9a441; --danger: #c2715f;
+    --radius: 12px; --shadow: 0 6px 24px rgba(92,82,60,.09);
+  }
+  body[data-theme="ocean"] {
+    --bg: #f2f5f7; --bg-2: #e9eef2; --panel-2: #eef3f6; --border: #dde4e9;
+    --text: #33393f; --muted: #7e8a94;
+    --accent: #7d9db5; --accent-hi: #5b7f99; --accent-soft: rgba(125,157,181,.13);
+    --ok: #6f9a8e; --warn: #cfa94b; --danger: #b9796b;
+    --shadow: 0 6px 24px rgba(60,74,88,.09);
+  }
+  body[data-theme="rose"] {
+    --bg: #faf5f2; --bg-2: #f4ebe6; --panel-2: #f8f0ec; --border: #e8dcd5;
+    --text: #443a36; --muted: #9a847c;
+    --accent: #b5737a; --accent-hi: #94555c; --accent-soft: rgba(181,115,122,.13);
+    --ok: #8fa06b; --warn: #d9a441; --danger: #c46a5a;
+    --shadow: 0 6px 24px rgba(110,70,60,.09);
+  }
+  body[data-theme="lilac"] {
+    --bg: #f6f4f9; --bg-2: #eeebf3; --panel-2: #f3f0f8; --border: #e3deec;
+    --text: #3b3745; --muted: #8b839a;
+    --accent: #8d7ba8; --accent-hi: #6d5c8c; --accent-soft: rgba(141,123,168,.13);
+    --ok: #7a9b7a; --warn: #d5a24e; --danger: #bd7a70;
+    --shadow: 0 6px 24px rgba(70,60,92,.09);
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 22px 40px; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
+  h1 { font-size: 19px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; color: var(--text); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px;
+    color: var(--muted); background: var(--panel); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--accent-soft); }
+  .pill.err { color: var(--danger); border-color: var(--danger); background: rgba(194,113,95,.10); }
+  .btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 9px;
+    padding: 7px 13px; font-size: 13px; cursor: pointer; transition: .15s; }
+  .btn:hover { border-color: var(--accent); color: var(--accent-hi); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hi); color: #fff; }
+  .btn.danger { color: var(--danger); border-color: rgba(194,113,95,.45); background: var(--panel); }
+  .btn.danger:hover { background: rgba(194,113,95,.10); border-color: var(--danger); color: var(--danger); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.9; }
+  .mask { position: fixed; inset: 0; background: rgba(61,58,51,.35); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .mask.show { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%;
+    max-width: 620px; max-height: 88vh; overflow: auto; padding: 20px 22px; box-shadow: var(--shadow); }
+  .modal h2 { font-size: 16px; margin: 0 0 4px; color: var(--text); }
+  .modal .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 16px; line-height: 1.7; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .field input[type=text], .field input[type=number], .field input[type=time], .field select, .field textarea {
+    width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; outline: none; }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .field textarea { font-family: ui-monospace, Menlo, monospace; resize: vertical; min-height: 62px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  pre.out { background: var(--bg-2); border: 1px solid var(--border); border-radius: 9px; padding: 12px;
+    font-size: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    margin: 0; color: var(--text); }
+  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--text);
+    color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0;
+    transition: .2s; pointer-events: none; z-index: 60; box-shadow: var(--shadow); }
+  #toast.show { opacity: .95; }
+  #toast.err { background: var(--danger); }
+
+  /* ---------- 以下为 Docker 页专用（沿用上面的色板变量，不新造颜色） ---------- */
+  .card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .card-head b { font-size: 14.5px; }
+  .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px;
+    padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .tbl td { padding: 10px; border-bottom: 1px dashed var(--border); vertical-align: middle; }
+  .tbl tr:last-child td { border-bottom: none; }
+  .tbl .name { font-weight: 600; }
+  .tbl .ops { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .wrap { word-break: break-all; }
+  .notice { border-color: var(--warn); background: rgba(217,164,65,.10); }
+  .notice b { color: var(--warn); }
+  .danger-box { border: 1px solid rgba(194,113,95,.45); background: rgba(194,113,95,.08);
+    border-radius: 9px; padding: 10px 12px; font-size: 13px; line-height: 1.7;
+    color: var(--danger); margin-bottom: 12px; }
+  .cmd { background: var(--bg-2); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; color: var(--text);
+    white-space: pre-wrap; word-break: break-all; margin-bottom: 14px; }
+  .proj { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center;
+    padding: 12px 0; border-bottom: 1px dashed var(--border); }
+  .proj:last-child { border-bottom: none; }
+  .proj .ops { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .log-modal { max-width: 940px; }
+  .log-out { height: 54vh; max-height: 54vh; white-space: pre; overflow: auto; font-size: 12px; }
+  .empty-row { color: var(--muted); text-align: center; padding: 22px 10px; }
+  .foot { color: var(--muted); font-size: 12px; line-height: 1.8; margin-top: 2px; }
+  .link { color: var(--accent-hi); cursor: pointer; text-decoration: none; border-bottom: 1px dashed var(--accent); }
+  .link:hover { color: var(--accent); }
+  .kv { display: grid; grid-template-columns: 84px 1fr; gap: 8px 14px; font-size: 13px; line-height: 1.6; }
+  .kv dt { color: var(--muted); font-size: 12.5px; }
+  .kv dd { margin: 0; word-break: break-all; }
+</style>
+</head>
+<body>
+
+<h1>🐳 Docker 管理</h1>
+<div class="sub">查看和管理这台机器上的容器、镜像、卷、网络与 compose 项目。删除容器要手动输入容器名，面板不做「一键清理」。</div>
+
+<div class="bar">
+  <span class="pill" id="pill-ver">检查中…</span>
+  <span class="pill" id="pill-cnt" hidden></span>
+  <span class="pill" id="pill-disk" hidden></span>
+  <span class="pill err" id="pill-warn" hidden></span>
+  <span style="flex:1"></span>
+  <button class="btn" id="btn-refresh">刷新</button>
+  <button class="btn primary" id="btn-pull">＋ 拉取镜像</button>
+</div>
+
+<div class="card notice" id="unsupported" hidden>
+  <b>未安装或当前用户无 docker 权限</b>
+  <div class="hint" id="unsupported-reason" style="margin:8px 0 0"></div>
+  <div class="hint" style="margin:8px 0 0">
+    装好 docker 后点右上角「刷新」即可，不用重启面板。如果 docker 已经装了，多半是面板用户不在 docker 组里
+    （执行 <span class="mono">usermod -aG docker &lt;面板用户&gt;</span> 后重启面板服务）。
+  </div>
+</div>
+
+<div class="card" id="containers-card">
+  <div class="card-head">
+    <b>容器</b>
+    <span class="pill" id="pill-containers"></span>
+    <span style="flex:1"></span>
+    <label class="chk"><input type="checkbox" id="chk-all">显示已停止的容器</label>
+  </div>
+  <div id="containers"><div class="empty">正在读取容器列表…</div></div>
+</div>
+
+<div class="card" id="compose-card">
+  <div class="card-head">
+    <b>Compose 项目</b>
+    <span class="pill" id="pill-compose-dir"></span>
+    <span style="flex:1"></span>
+    <button class="btn sm" id="btn-compose-refresh">刷新状态</button>
+  </div>
+  <div id="compose"><div class="empty">正在读取 compose 项目…</div></div>
+  <div class="foot">只认面板 compose 目录下的 docker-compose.yml / compose.yaml；「停止并删除」会移除项目容器，卷默认保留。</div>
+</div>
+
+<div class="card" id="images-card">
+  <div class="card-head">
+    <b>镜像</b>
+    <span class="pill" id="pill-images"></span>
+    <span style="flex:1"></span>
+    <button class="btn sm" id="btn-pull-2">拉取镜像</button>
+  </div>
+  <div id="images"><div class="empty">正在读取镜像列表…</div></div>
+</div>
+
+<div class="card" id="volumes-card">
+  <div class="card-head">
+    <b>卷</b>
+    <span class="pill" id="pill-volumes"></span>
+    <span style="flex:1"></span>
+  </div>
+  <div id="volumes"><div class="empty">正在读取卷列表…</div></div>
+  <div class="foot">只能删除「没有容器在用」的卷；卷里的数据删掉就找不回来了。</div>
+</div>
+
+<div class="card" id="networks-card">
+  <div class="card-head">
+    <b>网络</b>
+    <span class="pill" id="pill-networks"></span>
+  </div>
+  <div id="networks"><div class="empty">正在读取网络列表…</div></div>
+  <div class="foot">网络只读：面板不改动网络配置，避免和 compose、编排工具抢着管。</div>
+</div>
+
+<div class="foot">面板不提供 <span class="mono">docker system prune</span> 之类的一键清理——清理只能逐条删除，而且每条都要你确认一次。</div>
+
+<!-- 操作确认（启动/停止/重启/项目 up·restart/删卷） -->
+<div class="mask" id="op-mask">
+  <div class="modal">
+    <h2 id="op-title">确认操作</h2>
+    <div class="danger-box" id="op-warn"></div>
+    <div class="hint" style="margin-bottom:6px">将执行：</div>
+    <div class="cmd" id="op-cmd"></div>
+    <div class="modal-foot">
+      <button class="btn" id="op-cancel">取消</button>
+      <button class="btn primary" id="op-ok">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<!-- 删除确认：必须手打目标名 -->
+<div class="mask" id="del-mask">
+  <div class="modal">
+    <h2 id="del-title">删除</h2>
+    <div class="hint" id="del-hint"></div>
+    <div class="danger-box" id="del-warn"></div>
+    <div class="hint" style="margin-bottom:6px">将执行：</div>
+    <div class="cmd" id="del-cmd"></div>
+    <div class="field">
+      <label id="del-label">输入名字以确认删除</label>
+      <input type="text" id="del-input" autocomplete="off" spellcheck="false" placeholder="">
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="del-cancel">取消</button>
+      <button class="btn danger" id="del-ok" disabled>确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- 容器详情（精简 inspect：挂载、网络、启动时间这些列表里放不下的信息） -->
+<div class="mask" id="detail-mask">
+  <div class="modal">
+    <h2 id="detail-title">容器详情</h2>
+    <div class="hint" id="detail-hint"></div>
+    <dl class="kv" id="detail-body"></dl>
+    <div class="modal-foot"><button class="btn primary" id="detail-close">知道了</button></div>
+  </div>
+</div>
+
+<!-- 日志抽屉 -->
+<div class="mask" id="log-mask">
+  <div class="modal log-modal">
+    <h2 id="log-title">日志</h2>
+    <div class="hint" id="log-meta">默认显示最后 200 行，单次最多 512 KB。</div>
+    <pre class="out log-out" id="log-out"></pre>
+    <div class="modal-foot" style="align-items:center">
+      <label class="chk" style="margin-right:auto"><input type="checkbox" id="log-follow">跟随（每 2 秒刷新，最多 10 分钟）</label>
+      <button class="btn sm" id="log-refresh">刷新</button>
+      <button class="btn sm" id="log-close">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 拉取镜像 -->
+<div class="mask" id="pull-mask">
+  <div class="modal">
+    <h2>拉取镜像</h2>
+    <div class="hint">填镜像名和标签，例如 <span class="mono">nginx:latest</span>、<span class="mono">ghcr.io/org/app:v1</span>。拉取要几分钟，期间可以关掉这个窗口，任务会在后台继续。</div>
+    <div class="field">
+      <label for="pull-ref">镜像名</label>
+      <input type="text" id="pull-ref" placeholder="nginx:latest" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="hint" id="pull-status"></div>
+    <pre class="out" id="pull-out" style="max-height:200px;margin-bottom:14px"></pre>
+    <div class="modal-foot">
+      <button class="btn" id="pull-cancel">关闭</button>
+      <button class="btn primary" id="btn-pull-ok">开始拉取</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+
+// 与面板主体保持一致的主题（同源，可直接读 localStorage）
+(function initTheme() {
+  const t = localStorage.getItem('mp-theme') || 'sage';
+  document.body.dataset.theme = ['sage','ocean','rose','lilac'].includes(t) ? t : 'sage';
+})();
+
+let info = null;
+let containers = [];
+let composeProjects = [];
+let images = [];
+let volumes = [];
+let networks = [];
+let showAll = false;
+let busyProjects = new Set();
+
+function setPill(id, text, cls) {
+  const el = $(id);
+  if (!text) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = cls || 'pill';
+}
+
+function toast(msg, isErr) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.className = ''; }, 3000);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+  let data = null;
+  try { data = await res.json(); } catch { /* 非 JSON */ }
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function openModal(id) { $(id).classList.add('show'); }
+function closeModal(id) { $(id).classList.remove('show'); }
+
+// docker 的 State 值翻成人话
+function stateText(c) {
+  switch (c.state) {
+    case 'running': return '运行中';
+    case 'exited': return '已停止';
+    case 'created': return '已创建未启动';
+    case 'paused': return '已暂停';
+    case 'restarting': return '正在重启';
+    case 'removing': return '正在删除';
+    case 'dead': return '异常退出';
+    default: return c.state || '未知';
+  }
+}
+
+/* ---------- 概览与容器 ---------- */
+async function load() {
+  try {
+    const d = await api('api/info');
+    info = d;
+    if (!d.supported) {
+      showUnsupported(d.reason);
+      return;
+    }
+    hideUnsupported();
+    setPill('#pill-ver', 'docker ' + d.version, 'pill ok');
+    setPill('#pill-cnt', `容器 ${d.containers}（运行 ${d.running}）· 镜像 ${d.images}`);
+    setPill('#pill-disk', d.disk_usage ? '磁盘占用 ' + d.disk_usage : '磁盘占用未知');
+    setPill('#pill-warn', (d.warnings && d.warnings.length) ? d.warnings[0] : '', 'pill err');
+    await Promise.all([loadContainers(), loadCompose(), loadImages(), loadVolumes(), loadNetworks()]);
+  } catch (e) {
+    $('#containers').innerHTML = '<div class="empty">读取失败：' + esc(e.message) + '<br>点右上角「刷新」重试。</div>';
+  }
+}
+
+function showUnsupported(reason) {
+  const box = $('#unsupported');
+  box.hidden = false;
+  $('#unsupported-reason').textContent = reason || '这台机器上没检测到可用的 docker。';
+  setPill('#pill-ver', 'docker 不可用', 'pill err');
+  setPill('#pill-cnt', '');
+  setPill('#pill-disk', '');
+  setPill('#pill-warn', '');
+  ['#containers', '#compose', '#images', '#volumes', '#networks'].forEach(sel => {
+    $(sel).innerHTML = '<div class="empty">docker 不可用，暂时没有数据。</div>';
+  });
+  $('#btn-pull').disabled = true;
+  $('#btn-pull-2').disabled = true;
+}
+
+function hideUnsupported() {
+  $('#unsupported').hidden = true;
+  $('#btn-pull').disabled = false;
+  $('#btn-pull-2').disabled = false;
+}
+
+async function loadContainers() {
+  const box = $('#containers');
+  try {
+    const d = await api('api/containers' + (showAll ? '?all=1' : ''));
+    if (!d.supported) { box.innerHTML = '<div class="empty">' + esc(d.reason || 'docker 不可用') + '</div>'; containers = []; return; }
+    containers = d.containers || [];
+    renderContainers();
+  } catch (e) {
+    box.innerHTML = '<div class="empty">读取容器失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderContainers() {
+  const box = $('#containers');
+  const st = { total: containers.length, running: containers.filter(c => c.state === 'running').length };
+  setPill('#pill-containers', `共 ${st.total} 个 · 运行 ${st.running}`);
+  if (!containers.length) {
+    box.innerHTML = '<div class="empty">没找到容器。' +
+      (showAll ? '' : '<br>勾上「显示已停止的容器」看看全部。') + '</div>';
+    return;
+  }
+  const rows = containers.map(c => {
+    const running = c.state === 'running';
+    return `<tr>
+      <td>
+        <div class="name"><a class="link" data-detail="${esc(c.name)}" title="查看详情：挂载、网络、启动时间">${esc(c.name)}</a></div>
+        <div class="mono muted">${esc(c.short_id)}</div>
+      </td>
+      <td class="mono wrap">${esc(c.image)}</td>
+      <td>
+        <span class="pill ${running ? 'ok' : ''}">${esc(stateText(c))}</span>
+        <div class="muted small" style="margin-top:4px">${esc(c.status || '')}</div>
+      </td>
+      <td class="mono">${esc(c.ports_human || '—')}</td>
+      <td>
+        <div class="ops">
+          <button class="btn sm" data-logs="${esc(c.name)}">日志</button>
+          ${running
+            ? `<button class="btn sm" data-act="stop" data-name="${esc(c.name)}">停止</button>`
+            : `<button class="btn sm" data-act="start" data-name="${esc(c.name)}">启动</button>`}
+          <button class="btn sm" data-act="restart" data-name="${esc(c.name)}">重启</button>
+          <button class="btn sm danger" data-act="rm" data-name="${esc(c.name)}">删除</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+  box.innerHTML = `<table class="tbl">
+    <thead><tr><th>容器名</th><th>镜像</th><th>状态</th><th>端口</th><th style="text-align:right">操作</th></tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+/* ---------- Compose ---------- */
+async function loadCompose() {
+  const box = $('#compose');
+  try {
+    const d = await api('api/compose');
+    if (!d.supported) {
+      setPill('#pill-compose-dir', '');
+      box.innerHTML = '<div class="empty">' + esc(d.reason || 'compose 不可用') + '</div>';
+      return;
+    }
+    composeProjects = d.projects || [];
+    setPill('#pill-compose-dir', d.compose_dir || '');
+    renderCompose();
+  } catch (e) {
+    box.innerHTML = '<div class="empty">读取 compose 项目失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function composeStateText(p) {
+  if (p.state === 'running') return '全部在跑';
+  if (p.state === 'partial') return '有一部分在跑';
+  if (p.state === 'stopped') return '没在跑';
+  return '状态未知';
+}
+
+function renderCompose() {
+  const box = $('#compose');
+  if (!composeProjects.length) {
+    box.innerHTML = '<div class="empty">面板的 compose 目录里还没有项目。<br>' +
+      '把项目的 docker-compose.yml 放进 <span class="mono">&lt;面板目录&gt;/compose/&lt;项目名&gt;/</span> 就能在这里管理。</div>';
+    return;
+  }
+  const rows = composeProjects.map(p => {
+    const busy = busyProjects.has(p.name);
+    const running = p.state === 'running';
+    const count = p.state === 'unknown'
+      ? '<span class="muted small">状态读不到：' + esc(p.reason || '') + '</span>'
+      : `<span class="small">${p.services_running} / ${p.services_total} 个服务在运行</span>`;
+    return `<div class="proj">
+      <div>
+        <div class="name"><b>${esc(p.name)}</b>
+          <span class="pill ${running ? 'ok' : ''}" style="margin-left:8px">${esc(busy ? '执行中…' : composeStateText(p))}</span>
+        </div>
+        <div class="mono muted wrap" style="margin-top:4px">${esc(p.dir)}</div>
+        <div style="margin-top:4px">${count}</div>
+      </div>
+      <div class="ops">
+        <button class="btn sm" data-compose="up" data-project="${esc(p.name)}" ${busy ? 'disabled' : ''}>启动</button>
+        <button class="btn sm" data-compose="restart" data-project="${esc(p.name)}" ${busy ? 'disabled' : ''}>重启</button>
+        <button class="btn sm danger" data-compose="down" data-project="${esc(p.name)}" ${busy ? 'disabled' : ''}>停止并删除</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.innerHTML = rows;
+}
+
+/* ---------- 镜像 / 卷 / 网络 ---------- */
+async function loadImages() {
+  const box = $('#images');
+  try {
+    const d = await api('api/images');
+    if (!d.supported) { box.innerHTML = '<div class="empty">' + esc(d.reason || 'docker 不可用') + '</div>'; images = []; return; }
+    images = d.images || [];
+    const st = d.stats || {};
+    setPill('#pill-images', `共 ${st.total || 0} 个 · 悬空 ${st.dangling || 0} · 合计 ${st.size || '0 B'}`);
+    if (!images.length) { box.innerHTML = '<div class="empty">还没有镜像。点右上角「拉取镜像」拉一个。</div>'; return; }
+    const rows = images.map(img => `<tr>
+      <td class="mono wrap">${esc(img.repo_tag)}${img.dangling ? ' <span class="pill">悬空</span>' : ''}</td>
+      <td class="mono muted">${esc(img.short_id)}</td>
+      <td class="mono">${esc(img.size)}</td>
+      <td class="muted small">${esc(img.created)}</td>
+      <td><div class="ops"><button class="btn sm danger" data-image="${esc(img.short_id)}">删除</button></div></td>
+    </tr>`).join('');
+    box.innerHTML = `<table class="tbl">
+      <thead><tr><th>镜像</th><th>ID</th><th>大小</th><th>创建时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  } catch (e) {
+    box.innerHTML = '<div class="empty">读取镜像失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function loadVolumes() {
+  const box = $('#volumes');
+  try {
+    const d = await api('api/volumes');
+    if (!d.supported) { box.innerHTML = '<div class="empty">' + esc(d.reason || 'docker 不可用') + '</div>'; volumes = []; return; }
+    volumes = d.volumes || [];
+    const st = d.stats || {};
+    setPill('#pill-volumes', `共 ${volumes.length} 个` + (st.in_use ? ` · ${st.in_use} 个在用` : ''));
+    if (d.note) setPill('#pill-warn', d.note, 'pill err');
+    if (!volumes.length) { box.innerHTML = '<div class="empty">还没有卷。</div>'; return; }
+    const rows = volumes.map(v => `<tr>
+      <td class="name mono">${esc(v.name)}</td>
+      <td class="mono muted">${esc(v.driver)}</td>
+      <td class="mono muted wrap">${esc(v.mountpoint)}</td>
+      <td>${v.in_use ? '<span class="pill ok">在用</span>' : '<span class="pill">未使用</span>'}</td>
+      <td><div class="ops"><button class="btn sm danger" data-volume="${esc(v.name)}" ${v.in_use ? 'disabled title="还有容器在用，不能删除"' : ''}>删除</button></div></td>
+    </tr>`).join('');
+    box.innerHTML = `<table class="tbl">
+      <thead><tr><th>卷名</th><th>驱动</th><th>挂载点</th><th>使用中</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  } catch (e) {
+    box.innerHTML = '<div class="empty">读取卷失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function loadNetworks() {
+  const box = $('#networks');
+  try {
+    const d = await api('api/networks');
+    if (!d.supported) { box.innerHTML = '<div class="empty">' + esc(d.reason || 'docker 不可用') + '</div>'; networks = []; return; }
+    networks = d.networks || [];
+    setPill('#pill-networks', `共 ${networks.length} 个`);
+    if (!networks.length) { box.innerHTML = '<div class="empty">还没有网络。</div>'; return; }
+    const rows = networks.map(n => `<tr>
+      <td class="name mono">${esc(n.name)}</td>
+      <td class="mono muted">${esc(n.driver)}</td>
+      <td class="mono muted">${esc(n.scope)}</td>
+      <td class="mono">${n.containers || 0} 个容器</td>
+    </tr>`).join('');
+    box.innerHTML = `<table class="tbl">
+      <thead><tr><th>网络名</th><th>驱动</th><th>范围</th><th>连接容器</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  } catch (e) {
+    box.innerHTML = '<div class="empty">读取网络失败：' + esc(e.message) + '</div>';
+  }
+}
+
+/* ---------- 确认弹窗 ---------- */
+// 通用操作确认：先问后端「将要执行什么」，把命令原文和风险摆给用户看，再执行。
+async function confirmOp(op, target, title) {
+  let plan;
+  try {
+    plan = await api('api/plan?op=' + encodeURIComponent(op) + '&target=' + encodeURIComponent(target));
+  } catch (e) {
+    toast(e.message, true);
+    return false;
+  }
+  $('#op-title').textContent = title;
+  $('#op-warn').textContent = plan.warning || '请确认要执行下面的命令。';
+  $('#op-cmd').textContent = (plan.commands || []).join('\n');
+  openModal('#op-mask');
+  return new Promise((resolve) => {
+    const done = (v) => {
+      closeModal('#op-mask');
+      $('#op-ok').onclick = null;
+      $('#op-cancel').onclick = null;
+      resolve(v);
+    };
+    $('#op-ok').onclick = () => done(true);
+    $('#op-cancel').onclick = () => done(false);
+  });
+}
+
+// 删除确认：必须手打 token，按钮在输入正确前一直禁用（防手滑的第一道也是最后一道闸）。
+function askToken(opts) {
+  $('#del-title').textContent = opts.title;
+  $('#del-hint').textContent = opts.hint || '';
+  $('#del-warn').textContent = opts.warn || '';
+  $('#del-cmd').textContent = opts.cmd || '';
+  $('#del-label').textContent = opts.label;
+  $('#del-input').value = '';
+  $('#del-input').placeholder = opts.token;
+  $('#del-ok').disabled = true;
+  $('#del-ok').textContent = opts.buttonText || '确认删除';
+  openModal('#del-mask');
+  setTimeout(() => $('#del-input').focus(), 50);
+  return new Promise((resolve) => {
+    const cleanup = () => {
+      closeModal('#del-mask');
+      $('#del-input').oninput = null;
+      $('#del-ok').onclick = null;
+      $('#del-cancel').onclick = null;
+    };
+    $('#del-input').oninput = () => {
+      $('#del-ok').disabled = $('#del-input').value.trim() !== opts.token;
+    };
+    $('#del-ok').onclick = () => {
+      if ($('#del-input').value.trim() !== opts.token) return;
+      cleanup();
+      resolve(opts.token);
+    };
+    $('#del-cancel').onclick = () => { cleanup(); resolve(null); };
+  });
+}
+
+/* ---------- 容器操作 ---------- */
+async function runContainerOp(name, action) {
+  const verb = action === 'stop' ? '停止' : (action === 'start' ? '启动' : '重启');
+  const ok = await confirmOp('container.' + action, name, verb + '容器「' + name + '」');
+  if (!ok) return;
+  try {
+    await api('api/containers/' + encodeURIComponent(name) + '/' + action, { method: 'POST' });
+    toast(verb + '成功');
+    load();
+  } catch (e) {
+    toast(e.message, true);
+    load();
+  }
+}
+
+async function removeContainer(name) {
+  const c = containers.find(x => x.name === name);
+  const token = await askToken({
+    title: '删除容器',
+    hint: (c ? (stateText(c) + ' · ' + c.image) : name),
+    warn: '容器会被删除；容器里没写进「卷」的数据会一起消失（镜像和卷不受影响）。这一步不能撤销。',
+    cmd: 'docker rm ' + name,
+    token: name,
+    label: '输入容器名 ' + name + ' 以确认删除',
+  });
+  if (token === null) return;
+  try {
+    await api('api/containers/' + encodeURIComponent(name) + '?confirm=' + encodeURIComponent(token), { method: 'DELETE' });
+    toast('已删除容器 ' + name);
+    load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+/* ---------- 镜像 / 卷操作 ---------- */
+function openPull() {
+  $('#pull-status').textContent = '';
+  $('#pull-out').textContent = '';
+  $('#pull-ref').value = '';
+  openModal('#pull-mask');
+  setTimeout(() => $('#pull-ref').focus(), 50);
+}
+
+// 拉取镜像 / compose 动作都可能几分钟，后端只回 job_id，这里轮询到结束为止。
+async function waitJob(id, onTick) {
+  for (;;) {
+    const j = await api('api/jobs/' + encodeURIComponent(id));
+    if (onTick) onTick(j);
+    if (j.state !== 'running') return j;
+    await sleep(1200);
+  }
+}
+
+async function doPull() {
+  const ref = $('#pull-ref').value.trim();
+  if (!ref) { toast('先填镜像名，例如 nginx:latest', true); return; }
+  $('#btn-pull-ok').disabled = true;
+  $('#pull-status').textContent = '正在拉取…（最长等 10 分钟；关掉窗口任务也会继续）';
+  try {
+    const res = await api('api/images/pull', { method: 'POST', body: JSON.stringify({ ref }) });
+    const j = await waitJob(res.job_id, (jj) => {
+      if (jj.output) {
+        const out = $('#pull-out');
+        out.textContent = jj.output;
+        out.scrollTop = out.scrollHeight;
+      }
+      if (jj.state === 'running') $('#pull-status').textContent = '正在拉取 ' + res.ref + ' …';
+    });
+    if (j.state === 'done') {
+      $('#pull-status').textContent = '拉取完成。';
+      toast('镜像 ' + res.ref + ' 拉取完成');
+      setTimeout(() => closeModal('#pull-mask'), 800);
+      load();
+    } else {
+      $('#pull-status').textContent = '拉取失败：' + (j.error || '未知原因');
+    }
+  } catch (e) {
+    $('#pull-status').textContent = '拉取失败：' + e.message;
+  } finally {
+    $('#btn-pull-ok').disabled = false;
+  }
+}
+
+async function removeImage(id) {
+  const img = images.find(x => x.short_id === id) || images.find(x => x.id === id);
+  if (!img) { toast('找不到这个镜像，刷新一下再试', true); return; }
+  const token = img.dangling ? img.short_id : img.repo_tag;
+  const t = await askToken({
+    title: '删除镜像',
+    hint: (img.dangling ? '悬空镜像（没有仓库名和标签）' : img.repo_tag) + ' · ' + img.size,
+    warn: '镜像会被删除；还有容器在用它时 docker 会拒绝，不会连带删掉在跑的容器。',
+    cmd: 'docker rmi ' + token,
+    token: token,
+    label: (img.dangling ? '输入镜像 ID ' : '输入镜像标签 ') + token + ' 以确认删除',
+  });
+  if (t === null) return;
+  try {
+    await api('api/images/' + encodeURIComponent(img.short_id) + '?confirm=' + encodeURIComponent(t), { method: 'DELETE' });
+    toast('已删除镜像 ' + token);
+    load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function removeVolume(name) {
+  const v = volumes.find(x => x.name === name);
+  if (v && v.in_use) { toast('这个卷还有容器在用，不能删除', true); return; }
+  const ok = await confirmOp('volume.rm', name, '删除卷「' + name + '」');
+  if (!ok) return;
+  try {
+    await api('api/volumes/' + encodeURIComponent(name) + '?confirm=1', { method: 'DELETE' });
+    toast('已删除卷 ' + name);
+    load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+/* ---------- Compose 操作 ---------- */
+async function composeAction(project, action) {
+  if (action === 'down') {
+    const p = composeProjects.find(x => x.name === project);
+    const t = await askToken({
+      title: '停止并删除项目「' + project + '」',
+      hint: p ? p.dir : '',
+      warn: '会删除这个项目的所有容器和它自己的网络；卷默认保留，但所有服务都会停。',
+      cmd: 'docker compose -f ' + (p ? p.file : project) + ' down',
+      token: project,
+      label: '输入项目名 ' + project + ' 以确认停止',
+    });
+    if (t === null) return;
+  } else {
+    const ok = await confirmOp('compose.' + action, project, (action === 'up' ? '启动' : '重启') + '项目「' + project + '」');
+    if (!ok) return;
+  }
+  busyProjects.add(project);
+  renderCompose();
+  try {
+    const q = action === 'down' ? '?confirm=' + encodeURIComponent(project) : '';
+    const res = await api('api/compose/' + encodeURIComponent(project) + '/' + action + q, { method: 'POST' });
+    const j = await waitJob(res.job_id);
+    if (j.state === 'done') toast('项目 ' + project + '：' + (action === 'down' ? '已停止' : '操作完成'));
+    else toast('项目 ' + project + '：' + (j.error || '操作失败'), true);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    busyProjects.delete(project);
+    loadCompose();
+  }
+}
+
+/* ---------- 容器详情 ---------- */
+// 详情走「精简 inspect」：只取挂载、网络、启动时间这些列表里放不下的信息。
+// 环境变量一律不展示——容器里最常见的东西就是数据库密码和 API token。
+async function openDetail(name) {
+  $('#detail-title').textContent = '容器详情 · ' + name;
+  $('#detail-hint').textContent = '只读信息。环境变量不展示（里面常有密码和 token）。';
+  $('#detail-body').innerHTML = '<dt>状态</dt><dd>读取中…</dd>';
+  openModal('#detail-mask');
+  try {
+    const d = await api('api/containers/' + encodeURIComponent(name));
+    const c = d.container || {};
+    const mounts = (c.mounts || []).map(function (m) {
+      const src = m.type === 'volume' ? '卷 ' + (m.name || m.source) : m.source;
+      return esc(src) + ' → ' + esc(m.destination) + (m.read_only ? '（只读）' : '');
+    }).join('<br>') || '（没有挂载）';
+    const rows = [
+      ['状态', esc(c.state === 'running' ? '运行中' : stateText(c)) + (c.started_at ? '<br><span class="muted small">启动于 ' + esc(c.started_at) + '</span>' : '')],
+      ['镜像', esc(c.image)],
+      ['端口', esc(c.ports || '（没有对外映射）')],
+      ['挂载', mounts],
+      ['网络', esc((c.networks || []).join('、') || '（没有网络）')],
+      ['重启策略', esc(c.restart_policy || 'no（不会自动重启）')],
+      ['启动命令', esc(c.command || '（用镜像自带的默认命令）')],
+      ['创建时间', esc(c.created || '')],
+    ];
+    $('#detail-body').innerHTML = rows.map(r => '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>').join('');
+  } catch (e) {
+    $('#detail-body').innerHTML = '<dt>读取失败</dt><dd>' + esc(e.message) + '</dd>';
+  }
+}
+
+/* ---------- 日志抽屉 ---------- */
+let logName = null;
+let logTimer = null;
+let logFollowStart = 0;
+let logTick = 0;
+
+async function loadLogs(quiet) {
+  const el = $('#log-out');
+  try {
+    const res = await fetch('api/containers/' + encodeURIComponent(logName) + '/logs?tail=200');
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+    el.textContent = text;
+    el.scrollTop = el.scrollHeight;
+    if (res.headers.get('X-Logs-Truncated')) {
+      $('#log-meta').textContent = '日志太大，只显示最后 512 KB（已截断）。';
+    } else {
+      $('#log-meta').textContent = '最后 200 行 · 单次最多 512 KB。';
+    }
+  } catch (e) {
+    if (!quiet) el.textContent = '读取失败：' + e.message;
+  }
+}
+
+function stopFollow(notice) {
+  if (logTimer) { clearInterval(logTimer); logTimer = null; }
+  $('#log-follow').checked = false;
+  if (notice) toast(notice);
+}
+
+// 跟随的停止条件（缺一个就会变成「关掉页面还在后台刷」）：
+//   1. 抽屉被关掉；2. 用户取消勾选；3. 超过 10 分钟；4. 容器不在运行了；5. 页面切到后台。
+function startFollow() {
+  stopFollow();
+  logFollowStart = Date.now();
+  logTick = 0;
+  logTimer = setInterval(async () => {
+    if (!$('#log-mask').classList.contains('show')) return stopFollow();
+    if (document.hidden) return stopFollow('页面切到后台，跟随已停止');
+    if (Date.now() - logFollowStart > 10 * 60 * 1000) return stopFollow('跟随已停止（超过 10 分钟）');
+    logTick++;
+    await loadLogs(true);
+    if (logTick % 5 !== 0) return;
+    try {
+      const d = await api('api/containers?all=1');
+      const c = (d.containers || []).find(x => x.name === logName);
+      if (!c) return stopFollow('容器已经不在了，跟随已停止');
+      if (c.state !== 'running') return stopFollow('容器已停止，跟随已停止');
+    } catch { /* 单次查询失败不打断跟随 */ }
+  }, 2000);
+}
+
+async function openLogs(name) {
+  logName = name;
+  stopFollow();
+  $('#log-title').textContent = '日志 · ' + name;
+  $('#log-out').textContent = '正在读取…';
+  openModal('#log-mask');
+  await loadLogs();
+}
+
+function closeLogs() {
+  stopFollow();
+  closeModal('#log-mask');
+  logName = null;
+}
+
+/* ---------- 绑定 ---------- */
+$('#btn-refresh').addEventListener('click', load);
+$('#btn-pull').addEventListener('click', openPull);
+$('#btn-pull-2').addEventListener('click', openPull);
+$('#btn-pull-ok').addEventListener('click', doPull);
+$('#pull-cancel').addEventListener('click', () => closeModal('#pull-mask'));
+$('#btn-compose-refresh').addEventListener('click', loadCompose);
+$('#chk-all').addEventListener('change', (e) => { showAll = e.target.checked; loadContainers(); });
+$('#log-refresh').addEventListener('click', () => loadLogs());
+$('#log-close').addEventListener('click', closeLogs);
+$('#log-follow').addEventListener('change', (e) => { e.target.checked ? startFollow() : stopFollow(); });
+$('#detail-close').addEventListener('click', () => closeModal('#detail-mask'));
+
+// 表格内的按钮统一用事件委托：重新渲染后不需要重新绑定
+$('#containers').addEventListener('click', (e) => {
+  const link = e.target.closest('[data-detail]');
+  if (link) { e.preventDefault(); return openDetail(link.dataset.detail); }
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.logs) return openLogs(btn.dataset.logs);
+  const name = btn.dataset.name;
+  const act = btn.dataset.act;
+  if (!name || !act) return;
+  if (act === 'rm') return removeContainer(name);
+  runContainerOp(name, act);
+});
+$('#images').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-image]');
+  if (btn) removeImage(btn.dataset.image);
+});
+$('#volumes').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-volume]');
+  if (btn && !btn.disabled) removeVolume(btn.dataset.volume);
+});
+$('#compose').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-compose]');
+  if (btn && !btn.disabled) composeAction(btn.dataset.project, btn.dataset.compose);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if ($('#del-mask').classList.contains('show')) { $('#del-cancel').click(); return; }
+  if ($('#op-mask').classList.contains('show')) { $('#op-cancel').click(); return; }
+  if ($('#log-mask').classList.contains('show')) { closeLogs(); return; }
+  if ($('#detail-mask').classList.contains('show')) { closeModal('#detail-mask'); return; }
+  if ($('#pull-mask').classList.contains('show')) closeModal('#pull-mask');
+});
+$('#del-mask').addEventListener('click', (e) => { if (e.target.id === 'del-mask') $('#del-cancel').click(); });
+$('#op-mask').addEventListener('click', (e) => { if (e.target.id === 'op-mask') $('#op-cancel').click(); });
+$('#detail-mask').addEventListener('click', (e) => { if (e.target.id === 'detail-mask') closeModal('#detail-mask'); });
+
+load();
+</script>
+</body>
+</html>

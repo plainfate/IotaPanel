@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (C) 2026 plainfate <https://github.com/plainfate>
+  数据库插件页面：MySQL / MariaDB 的连接、查询、备份。
+  设计原则：默认只读；危险动作要人确认；出错要告诉用户下一步怎么做。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库</title>
+<style>
+  /* 与面板主体同一套莫奈配色：iframe 读不到父页面变量，所以把四套色板原样搬过来，
+     再由脚本按 localStorage 里的 mp-theme 选中（同源，可直接读）。 */
+  :root {
+    --bg: #f6f4ef; --bg-2: #efece3; --panel: #ffffff; --panel-2: #f1f2ec;
+    --border: #e3ddd0; --text: #3d3a33; --muted: #8b8678;
+    --accent: #7d9b76; --accent-hi: #5e7f58; --accent-soft: rgba(125,155,118,.13);
+    --ok: #7fa05e; --warn: #d9a441; --danger: #c2715f;
+    --radius: 12px; --shadow: 0 6px 24px rgba(92,82,60,.09);
+  }
+  body[data-theme="ocean"] {
+    --bg: #f2f5f7; --bg-2: #e9eef2; --panel-2: #eef3f6; --border: #dde4e9;
+    --text: #33393f; --muted: #7e8a94;
+    --accent: #7d9db5; --accent-hi: #5b7f99; --accent-soft: rgba(125,157,181,.13);
+    --ok: #6f9a8e; --warn: #cfa94b; --danger: #b9796b;
+    --shadow: 0 6px 24px rgba(60,74,88,.09);
+  }
+  body[data-theme="rose"] {
+    --bg: #faf5f2; --bg-2: #f4ebe6; --panel-2: #f8f0ec; --border: #e8dcd5;
+    --text: #443a36; --muted: #9a847c;
+    --accent: #b5737a; --accent-hi: #94555c; --accent-soft: rgba(181,115,122,.13);
+    --ok: #8fa06b; --warn: #d9a441; --danger: #c46a5a;
+    --shadow: 0 6px 24px rgba(110,70,60,.09);
+  }
+  body[data-theme="lilac"] {
+    --bg: #f6f4f9; --bg-2: #eeebf3; --panel-2: #f3f0f8; --border: #e3deec;
+    --text: #3b3745; --muted: #8b839a;
+    --accent: #8d7ba8; --accent-hi: #6d5c8c; --accent-soft: rgba(141,123,168,.13);
+    --ok: #7a9b7a; --warn: #d5a24e; --danger: #bd7a70;
+    --shadow: 0 6px 24px rgba(70,60,92,.09);
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 22px 40px; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
+  h1 { font-size: 19px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; color: var(--text); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px;
+    color: var(--muted); background: var(--panel); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--accent-soft); }
+  .pill.err { color: var(--danger); border-color: var(--danger); background: rgba(194,113,95,.10); }
+  .btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 9px;
+    padding: 7px 13px; font-size: 13px; cursor: pointer; transition: .15s; }
+  .btn:hover { border-color: var(--accent); color: var(--accent-hi); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hi); color: #fff; }
+  .btn.danger { color: var(--danger); border-color: rgba(194,113,95,.45); background: var(--panel); }
+  .btn.danger:hover { background: rgba(194,113,95,.10); border-color: var(--danger); color: var(--danger); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
+  .switch { position: relative; display: inline-block; width: 38px; height: 21px; margin-top: 2px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: #cdc7b8; border-radius: 999px; cursor: pointer; transition: .15s; }
+  .slider:before { content: ""; position: absolute; height: 15px; width: 15px; left: 3px; top: 3px;
+    background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .switch input:checked + .slider { background: var(--ok); }
+  .switch input:checked + .slider:before { transform: translateX(17px); }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.9; }
+  .mask { position: fixed; inset: 0; background: rgba(61,58,51,.35); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .mask.show { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%;
+    max-width: 620px; max-height: 88vh; overflow: auto; padding: 20px 22px; box-shadow: var(--shadow); }
+  .modal h2 { font-size: 16px; margin: 0 0 4px; color: var(--text); }
+  .modal .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 16px; line-height: 1.7; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .field input[type=text], .field input[type=number], .field input[type=password], .field select, .field textarea {
+    width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; outline: none; }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .field textarea { font-family: ui-monospace, Menlo, monospace; resize: vertical; min-height: 62px; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  pre.out { background: var(--bg-2); border: 1px solid var(--border); border-radius: 9px; padding: 12px;
+    font-size: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    margin: 0; color: var(--text); }
+  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--text);
+    color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0;
+    transition: .2s; pointer-events: none; z-index: 60; box-shadow: var(--shadow); }
+  #toast.show { opacity: .95; }
+  #toast.err { background: var(--danger); }
+
+  /* ---- 本插件页面自己的布局（配色仍用上面的变量） ---- */
+  .env { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .env .env-msg { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .toolbar .lbl { color: var(--muted); font-size: 12.5px; }
+  .toolbar select { background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 7px 10px; font-size: 13px; min-width: 180px; }
+  .sys-toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+
+  .mode { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border);
+    border-radius: 999px; padding: 5px 12px; background: var(--panel-2); font-size: 13px; }
+  .mode .switch { margin-top: 0; }
+  .mode.write { border-color: var(--warn); background: rgba(217,164,65,.14); color: #8a6415; font-weight: 600; }
+  body[data-theme] .mode.write { color: var(--warn); }
+  /* 写模式的开关本体要变红：绿色滑块会让人以为「这是安全操作」 */
+  .mode.write .switch input:checked + .slider { background: var(--danger); }
+
+  .warnbar { background: rgba(194,113,95,.10); border: 1px solid rgba(194,113,95,.45); color: var(--danger);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px; line-height: 1.6; }
+
+  .grid { display: grid; grid-template-columns: minmax(180px, 240px) 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .tree { padding: 12px 10px; min-height: 260px; }
+  .tree-head, .res-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .tree-head b, .res-head b { font-size: 13.5px; }
+  .db { padding: 5px 6px; border-radius: 7px; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .db:hover { background: var(--panel-2); }
+  .db .arrow { width: 10px; color: var(--muted); font-size: 10px; }
+  .db.system { color: var(--muted); }
+  .tables { margin: 2px 0 8px 18px; border-left: 1px dashed var(--border); padding-left: 8px; }
+  .tbl { padding: 4px 6px; border-radius: 7px; cursor: pointer; font-size: 12.5px; color: var(--text);
+    display: flex; align-items: center; gap: 6px; }
+  .tbl:hover { background: var(--panel-2); }
+  .tbl.active { background: var(--accent-soft); color: var(--accent-hi); font-weight: 600; }
+  .tbl .dot { color: var(--muted); }
+
+  .table-wrap { overflow: auto; max-height: 46vh; border: 1px solid var(--border); border-radius: 10px; }
+  table.res { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  table.res th, table.res td { border-bottom: 1px solid var(--border); padding: 7px 10px; text-align: left;
+    white-space: nowrap; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+  table.res th { position: sticky; top: 0; background: var(--panel-2); color: var(--muted); font-weight: 600; }
+  table.res td.nullv { color: var(--muted); font-style: italic; }
+  table.res tr:hover td { background: var(--accent-soft); }
+
+  .sqlbox { margin-top: 12px; }
+  .sqlbox textarea { width: 100%; min-height: 92px; resize: vertical; background: var(--panel);
+    color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; outline: none; }
+  .sqlbox textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .sql-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .hint { color: var(--muted); font-size: 12px; }
+
+  .notice { display: flex; gap: 14px; align-items: flex-start; border-color: var(--warn);
+    background: rgba(217,164,65,.10); }
+  .notice-body { flex: 1; line-height: 1.8; font-size: 13px; }
+  .notice-ops { display: flex; flex-direction: column; gap: 8px; }
+  .bak { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+  .bak:last-child { border-bottom: none; }
+  .bak .name { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  .bak .meta { color: var(--muted); font-size: 12px; }
+  .bak .ops { margin-left: auto; display: flex; gap: 6px; }
+  .danger-box { background: rgba(194,113,95,.10); border: 1px solid rgba(194,113,95,.45);
+    border-radius: 9px; padding: 10px 12px; font-size: 12.5px; color: var(--danger); margin-bottom: 14px; line-height: 1.7; }
+  .stmt { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--bg-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 14px;
+    white-space: pre-wrap; word-break: break-all; max-height: 140px; overflow: auto; }
+</style>
+</head>
+<body>
+
+<h1>🗄️ 数据库</h1>
+<div class="sub">管理 MySQL / MariaDB：看库表、执行 SQL、导出与恢复备份。默认只读，写操作必须显式切换。</div>
+
+<!-- 首次进入的能力提示 -->
+<div class="card notice" id="notice" hidden>
+  <div class="notice-body">
+    <b>提示：本插件会调用系统的 apt 与 systemctl</b><br>
+    安装数据库、启动/停止服务时会用到它们（会改动这台机器的软件包和服务状态）。
+    如果你只想在这里连已有的数据库，可以关掉系统操作——之后只剩连接、查询与备份。
+  </div>
+  <div class="notice-ops">
+    <button class="btn primary" id="btn-notice-ok">知道了，保持开启</button>
+    <button class="btn" id="btn-notice-off">关掉系统操作</button>
+  </div>
+</div>
+
+<!-- 环境条 -->
+<div class="card env">
+  <span class="pill" id="env-status">检测中…</span>
+  <span class="pill" id="env-version" hidden></span>
+  <span class="pill" id="env-port" hidden></span>
+  <span class="pill" id="env-datadir" hidden></span>
+  <span class="env-msg" id="env-msg"></span>
+  <span style="flex:1"></span>
+  <button class="btn" id="btn-install" hidden>安装数据库</button>
+  <button class="btn" id="btn-restart" hidden>重启服务</button>
+  <button class="btn danger" id="btn-stop" hidden>停止服务</button>
+  <label class="sys-toggle"><input type="checkbox" id="sys-toggle"> 允许 apt / systemctl</label>
+  <button class="btn sm" id="btn-env-refresh">刷新</button>
+</div>
+
+<!-- 连接与模式 -->
+<div class="card toolbar">
+  <span class="lbl">连接</span>
+  <select id="conn-select"></select>
+  <button class="btn sm" id="btn-conn-new">＋ 新建连接</button>
+  <button class="btn sm" id="btn-conn-edit">编辑</button>
+  <button class="btn sm" id="btn-conn-test">测试连接</button>
+  <span style="flex:1"></span>
+  <div class="mode" id="mode-box">
+    <span id="mode-text">只读模式</span>
+    <label class="switch" title="切换只读/写模式">
+      <input type="checkbox" id="write-toggle">
+      <span class="slider"></span>
+    </label>
+  </div>
+</div>
+<div class="warnbar" id="write-warn" hidden>
+  ⚠ 现在是<b>写模式</b>：下面执行的 SQL 会真的改动数据库。
+  DROP / TRUNCATE / DELETE / UPDATE / ALTER 还会额外弹窗，要求输入库名才能继续。
+</div>
+
+<div class="grid">
+  <aside class="card tree">
+    <div class="tree-head">
+      <b>库 / 表</b>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="btn-tree-refresh">刷新</button>
+    </div>
+    <div id="tree"><div class="empty" style="padding:16px">选择连接后加载…</div></div>
+  </aside>
+
+  <section class="card">
+    <div class="res-head">
+      <b id="res-title">结果</b>
+      <span class="pill" id="res-meta" hidden></span>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="btn-backup" disabled>备份此库</button>
+    </div>
+    <div class="table-wrap" id="result">
+      <div class="empty">还没执行查询。左侧点一张表，会预览前 100 行。</div>
+    </div>
+    <div class="sqlbox">
+      <textarea id="sql" spellcheck="false" placeholder="SELECT * FROM users LIMIT 10"></textarea>
+      <div class="sql-actions">
+        <button class="btn primary" id="btn-run">执行</button>
+        <button class="btn" id="btn-explain">解释（EXPLAIN）</button>
+        <span class="hint" id="sql-hint">Ctrl+Enter 执行 · 只会执行第一条语句</span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 备份列表 -->
+<div class="card">
+  <div class="res-head">
+    <b>备份文件</b>
+    <span class="pill" id="backup-dir" hidden></span>
+    <span style="flex:1"></span>
+    <button class="btn sm" id="btn-backup-refresh">刷新</button>
+  </div>
+  <div id="backups"><div class="empty" style="padding:16px">（还没有备份）</div></div>
+</div>
+
+<!-- 连接弹窗 -->
+<div class="mask" id="conn-mask">
+  <div class="modal">
+    <h2 id="conn-title">新建连接</h2>
+    <div class="hint" id="conn-hint">密码会用面板的 JWT_SECRET 加密后存在
+      <code>$PANEL_HOME/etc/database/config.yaml</code> 的 <code>password_enc</code> 里，页面上不会再显示明文。</div>
+
+    <div class="field">
+      <label for="f-name">名称（自己认得出就行）</label>
+      <input type="text" id="f-name" placeholder="例如：本地 root">
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="f-host">主机</label>
+        <input type="text" id="f-host" placeholder="127.0.0.1">
+      </div>
+      <div class="field">
+        <label for="f-port">端口</label>
+        <input type="number" id="f-port" min="1" max="65535" value="3306">
+      </div>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="f-user">用户名</label>
+        <input type="text" id="f-user" placeholder="root">
+      </div>
+      <div class="field">
+        <label for="f-charset">字符集</label>
+        <input type="text" id="f-charset" value="utf8mb4">
+      </div>
+    </div>
+    <div class="field">
+      <label for="f-password">密码</label>
+      <input type="password" id="f-password" autocomplete="new-password" placeholder="留空 = 不改密码">
+      <div class="hint" id="f-password-hint" style="margin-top:6px" hidden></div>
+    </div>
+    <div class="field">
+      <label for="f-database">默认库（可选）</label>
+      <input type="text" id="f-database" placeholder="例如：app_db">
+      <div class="hint" style="margin-top:6px">只能填字母、数字、下划线、$；留空就让 SQL 自己指定库。</div>
+    </div>
+
+    <div class="modal-foot">
+      <button class="btn" id="btn-conn-cancel">取消</button>
+      <button class="btn primary" id="btn-conn-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 危险操作确认弹窗（输入库名） -->
+<div class="mask" id="danger-mask">
+  <div class="modal">
+    <h2 id="danger-title">确认执行</h2>
+    <div class="danger-box" id="danger-tip"></div>
+    <div class="stmt" id="danger-stmt"></div>
+    <div class="field">
+      <label for="danger-db">请输入目标库名以确认</label>
+      <input type="text" id="danger-db" placeholder="" autocomplete="off">
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btn-danger-cancel">取消</button>
+      <button class="btn danger" id="btn-danger-ok">确认执行</button>
+    </div>
+  </div>
+</div>
+
+<!-- 命令输出弹窗（安装 / 启停） -->
+<div class="mask" id="out-mask">
+  <div class="modal">
+    <h2 id="out-title">输出</h2>
+    <div class="hint" id="out-meta"></div>
+    <pre class="out" id="out-body"></pre>
+    <div class="modal-foot"><button class="btn primary" id="btn-out-close">知道了</button></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+
+// 与面板主体保持一致的主题（同源，可直接读 localStorage）。
+// 默认用浅色 sage：不做深色兜底——深色版在面板里看起来像另一个产品。
+(function initTheme() {
+  const t = localStorage.getItem('mp-theme') || 'sage';
+  document.body.dataset.theme = ['sage','ocean','rose','lilac'].includes(t) ? t : 'sage';
+})();
+
+const DESTRUCTIVE = ['DROP','TRUNCATE','DELETE','UPDATE','ALTER','RENAME','GRANT','REVOKE'];
+
+const state = {
+  config: { system_enabled: true, notice_seen: false, jwt_secret_available: true },
+  env: null,
+  connections: [],
+  currentConn: null,
+  databases: [],
+  open: new Set(),
+  tables: {},
+  selectedDB: '',
+  selectedTable: '',
+  backups: [],
+  writeMode: false,
+};
+
+function toast(msg, isErr) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.className = ''; }, 2800);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+  let data = null;
+  try { data = await res.json(); } catch { /* 非 JSON 响应 */ }
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function humanSize(n) {
+  if (!n) return '0 B';
+  const u = ['B','KB','MB','GB'];
+  let i = 0, v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return v.toFixed(i ? 1 : 0) + ' ' + u[i];
+}
+
+/* ---------- 设置 / 提示 ---------- */
+
+async function loadConfig() {
+  try {
+    const d = await api('api/config');
+    state.config = d;
+    $('#sys-toggle').checked = !!d.system_enabled;
+    $('#notice').hidden = !!d.notice_seen;
+    if (d.jwt_secret_available === false) {
+      toast('读不到面板 JWT_SECRET，保存连接密码会被拒绝（可以先启动一次面板）', true);
+    }
+  } catch (e) { toast('读取插件设置失败：' + e.message, true); }
+}
+
+async function saveConfig(body) {
+  try {
+    const d = await api('api/config', { method: 'POST', body: JSON.stringify(body) });
+    state.config.system_enabled = d.system_enabled;
+    state.config.notice_seen = d.notice_seen;
+    $('#sys-toggle').checked = !!d.system_enabled;
+    $('#notice').hidden = !!d.notice_seen;
+    await loadEnv(true);
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
+}
+
+$('#btn-notice-ok').addEventListener('click', () => saveConfig({ system_enabled: true, notice_seen: true }));
+$('#btn-notice-off').addEventListener('click', () => saveConfig({ system_enabled: false, notice_seen: true }));
+$('#sys-toggle').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  if (on && !confirm('允许本插件调用 apt-get / systemctl（安装数据库、启停服务）？')) {
+    e.target.checked = false;
+    return;
+  }
+  if (await saveConfig({ system_enabled: on })) {
+    toast(on ? '已允许系统操作' : '已关闭系统操作：只剩连接、查询与备份');
+  }
+});
+
+/* ---------- 环境条 ---------- */
+
+async function loadEnv(refresh) {
+  try {
+    const d = await api('api/env' + (refresh ? '?refresh=1' : ''));
+    state.env = d;
+    renderEnv();
+  } catch (e) {
+    $('#env-status').textContent = '环境探测失败';
+    $('#env-status').className = 'pill err';
+    $('#env-msg').textContent = e.message;
+  }
+}
+
+function setPill(sel, text, cls) {
+  const el = $(sel);
+  if (!text) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = 'pill' + (cls ? ' ' + cls : '');
+}
+
+function renderEnv() {
+  const d = state.env;
+  if (!d) return;
+  const st = $('#env-status');
+  if (d.installed && d.running) {
+    st.textContent = '数据库运行中'; st.className = 'pill ok';
+  } else if (d.installed) {
+    st.textContent = '已安装，未运行'; st.className = 'pill';
+  } else {
+    st.textContent = '没检测到数据库'; st.className = 'pill err';
+  }
+  setPill('#env-version', d.version ? d.version : '');
+  setPill('#env-port', d.port ? '端口 ' + d.port : '');
+  setPill('#env-datadir', d.datadir ? '数据目录 ' + d.datadir : '');
+
+  const sysOK = !!d.system_enabled;
+  $('#btn-install').hidden = !sysOK || d.installed;
+  $('#btn-restart').hidden = !sysOK || !d.unit;
+  $('#btn-stop').hidden = !sysOK || !d.unit || !d.running;
+  $('#btn-restart').textContent = d.running ? '重启服务' : '启动服务';
+  $('#env-msg').textContent = d.message || '';
+}
+
+$('#btn-env-refresh').addEventListener('click', () => loadEnv(true));
+
+async function envAction(action, label) {
+  if (!confirm('确定要' + label + '吗？这会影响所有正在使用数据库的程序。')) return;
+  try {
+    const d = await api('api/env/' + action, { method: 'POST' });
+    showOutput(label + (d.ok ? '：成功' : '：失败'), 'unit=' + (d.unit || '') + ' · ' + (d.duration_ms || 0) + 'ms',
+      d.ok ? (d.output || '（服务已执行，没有输出）') : (d.error || '失败了，但没有输出'));
+    await loadEnv(true);
+  } catch (e) { toast(e.message, true); }
+}
+
+$('#btn-restart').addEventListener('click', () => {
+  const running = state.env && state.env.running;
+  envAction(running ? 'restart' : 'start', running ? '重启数据库服务' : '启动数据库服务');
+});
+$('#btn-stop').addEventListener('click', () => envAction('stop', '停止数据库服务'));
+
+$('#btn-install').addEventListener('click', async () => {
+  const tip = '将执行：apt-get install -y ' + ((state.env && state.env.package) || 'mariadb-server') +
+    '\n\n这会下载安装数据库软件包，可能需要几分钟。继续？';
+  if (!confirm(tip)) return;
+  toast('正在安装，可能需要几分钟…');
+  $('#btn-install').disabled = true;
+  try {
+    const d = await api('api/env/install', { method: 'POST' });
+    showOutput(d.ok ? '安装完成' : '安装失败',
+      '包：' + d.package + ' · 退出码 ' + d.exit_code + ' · ' + (d.duration_ms || 0) + 'ms' +
+      (d.truncated ? ' · 输出已截断' : ''),
+      (d.output || '') + (d.hint ? '\n\n' + d.hint : ''));
+    await loadEnv(true);
+  } catch (e) { toast(e.message, true); }
+  finally { $('#btn-install').disabled = false; }
+});
+
+function showOutput(title, meta, body) {
+  $('#out-title').textContent = title;
+  $('#out-meta').textContent = meta || '';
+  $('#out-body').textContent = body || '（没有输出）';
+  $('#out-mask').classList.add('show');
+}
+$('#btn-out-close').addEventListener('click', () => $('#out-mask').classList.remove('show'));
+$('#out-mask').addEventListener('click', (e) => { if (e.target.id === 'out-mask') $('#out-mask').classList.remove('show'); });
+
+/* ---------- 连接 ---------- */
+
+async function loadConnections() {
+  try {
+    const d = await api('api/connections');
+    state.connections = d.connections || [];
+    renderConnSelect();
+  } catch (e) { toast('读取连接失败：' + e.message, true); }
+}
+
+function renderConnSelect() {
+  const sel = $('#conn-select');
+  const keep = state.currentConn;
+  sel.innerHTML = '';
+  if (!state.connections.length) {
+    sel.innerHTML = '<option value="">（还没有连接）</option>';
+    state.currentConn = null;
+    return;
+  }
+  for (const c of state.connections) {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    opt.textContent = c.name + '（' + c.user + '@' + c.host + ':' + c.port + '）';
+    sel.appendChild(opt);
+  }
+  const stillThere = state.connections.some(c => c.id === keep);
+  state.currentConn = stillThere ? keep : state.connections[0].id;
+  sel.value = state.currentConn;
+}
+
+$('#conn-select').addEventListener('change', (e) => {
+  state.currentConn = e.target.value;
+  state.selectedDB = '';
+  state.selectedTable = '';
+  state.tables = {};
+  loadTree();
+});
+
+$('#btn-conn-new').addEventListener('click', () => openConnModal(null));
+$('#btn-conn-edit').addEventListener('click', () => {
+  const c = state.connections.find(x => x.id === state.currentConn);
+  if (!c) { toast('先选一条连接', true); return; }
+  openConnModal(c);
+});
+
+$('#btn-conn-test').addEventListener('click', async () => {
+  const c = state.connections.find(x => x.id === state.currentConn);
+  if (!c) { toast('先选一条连接', true); return; }
+  toast('正在测试连接…');
+  try {
+    const d = await api('api/connections/' + encodeURIComponent(c.id) + '/test', { method: 'POST' });
+    if (d.ok) toast('连接正常（SELECT 1 用了 ' + d.duration_ms + 'ms）');
+    else showOutput('连接失败', c.name, d.error || '认证或网络不通');
+  } catch (e) { toast(e.message, true); }
+});
+
+function openConnModal(c) {
+  $('#conn-title').textContent = c ? '编辑连接' : '新建连接';
+  $('#f-name').value = c ? c.name : '';
+  $('#f-host').value = c ? c.host : '127.0.0.1';
+  $('#f-port').value = c ? c.port : 3306;
+  $('#f-user').value = c ? c.user : 'root';
+  $('#f-charset').value = c ? c.charset : 'utf8mb4';
+  $('#f-database').value = c ? c.database : '';
+  $('#f-password').value = '';
+  const hint = $('#f-password-hint');
+  if (c && c.password_set) {
+    $('#f-password').placeholder = '已保存（点击重设）';
+    hint.hidden = false;
+    hint.textContent = '这个连接的密码已加密保存；不回显是为了不把明文送到浏览器。要换密码就直接在上面输入新的。';
+  } else if (c && c.password_error) {
+    $('#f-password').placeholder = '留空 = 不改密码';
+    hint.hidden = false;
+    hint.textContent = c.password_error;
+  } else {
+    $('#f-password').placeholder = '留空 = 不改密码';
+    hint.hidden = true;
+  }
+  $('#conn-mask').classList.add('show');
+  setTimeout(() => $('#f-name').focus(), 40);
+}
+
+function closeConnModal() { $('#conn-mask').classList.remove('show'); }
+$('#btn-conn-cancel').addEventListener('click', closeConnModal);
+$('#conn-mask').addEventListener('click', (e) => { if (e.target.id === 'conn-mask') closeConnModal(); });
+
+$('#btn-conn-save').addEventListener('click', async () => {
+  const editing = state.connections.find(x => x.id === state.currentConn);
+  const body = {
+    name: $('#f-name').value.trim(),
+    host: $('#f-host').value.trim(),
+    port: parseInt($('#f-port').value, 10) || 3306,
+    user: $('#f-user').value.trim(),
+    password: $('#f-password').value,
+    database: $('#f-database').value.trim(),
+    charset: $('#f-charset').value.trim(),
+    engine: 'mysql',
+  };
+  if (!body.name) { toast('先给连接起个名字', true); $('#f-name').focus(); return; }
+  if (!body.user) { toast('用户名不能为空', true); $('#f-user').focus(); return; }
+  try {
+    if ($('#conn-title').textContent === '编辑连接' && editing) {
+      await api('api/connections/' + encodeURIComponent(editing.id), { method: 'PUT', body: JSON.stringify(body) });
+      toast('连接已保存');
+    } else {
+      const d = await api('api/connections', { method: 'POST', body: JSON.stringify(body) });
+      state.currentConn = d.connection.id;
+      toast('连接已保存');
+    }
+    closeConnModal();
+    await loadConnections();
+    await loadTree();
+  } catch (e) { toast(e.message, true); }
+});
+
+/* ---------- 库表树 ---------- */
+
+async function loadTree() {
+  const box = $('#tree');
+  if (!state.currentConn) {
+    box.innerHTML = '<div class="empty" style="padding:16px">先新建一条连接：<br>填主机、用户名、密码，保存后就能浏览库表。</div>';
+    $('#btn-backup').disabled = true;
+    return;
+  }
+  try {
+    const d = await api('api/schema?conn=' + encodeURIComponent(state.currentConn));
+    state.databases = d.databases || [];
+    renderTree();
+  } catch (e) {
+    box.innerHTML = '<div class="empty">读取库列表失败：' + esc(e.message) + '<br>检查连接是否可用（可点上面的「测试连接」）。</div>';
+  }
+}
+
+function renderTree() {
+  const box = $('#tree');
+  if (!state.databases.length) {
+    box.innerHTML = '<div class="empty" style="padding:16px">这个账号看不到任何库。</div>';
+    return;
+  }
+  let html = '';
+  for (const db of state.databases) {
+    const open = state.open.has(db.name);
+    html += '<div class="db' + (db.system ? ' system' : '') + '" data-db="' + esc(db.name) + '">' +
+      '<span class="arrow">' + (open ? '▾' : '▸') + '</span><span>' + esc(db.name) + '</span>' +
+      (db.system ? '<span class="hint">系统库</span>' : '') + '</div>';
+    if (open) {
+      const tbls = state.tables[db.name];
+      html += '<div class="tables">';
+      if (tbls === undefined) {
+        html += '<div class="tbl"><span class="dot">加载中…</span></div>';
+      } else if (!tbls.length) {
+        html += '<div class="tbl"><span class="dot">（空库）</span></div>';
+      } else {
+        for (const t of tbls) {
+          const active = state.selectedDB === db.name && state.selectedTable === t.name;
+          html += '<div class="tbl' + (active ? ' active' : '') + '" data-db="' + esc(db.name) +
+            '" data-table="' + esc(t.name) + '"><span class="dot">·</span>' + esc(t.name) + '</div>';
+        }
+      }
+      html += '</div>';
+    }
+  }
+  box.innerHTML = html;
+
+  box.querySelectorAll('.db').forEach(el => el.addEventListener('click', () => toggleDB(el.dataset.db)));
+  box.querySelectorAll('.tbl[data-table]').forEach(el => el.addEventListener('click', () => previewTable(el.dataset.db, el.dataset.table)));
+}
+
+async function toggleDB(name) {
+  if (state.open.has(name)) {
+    state.open.delete(name);
+    renderTree();
+    return;
+  }
+  state.open.add(name);
+  renderTree();
+  if (state.tables[name] === undefined) {
+    try {
+      const d = await api('api/schema?conn=' + encodeURIComponent(state.currentConn) + '&db=' + encodeURIComponent(name));
+      state.tables[name] = d.tables || [];
+    } catch (e) {
+      state.tables[name] = [];
+      toast('读表失败：' + e.message, true);
+    }
+    renderTree();
+  }
+}
+
+async function previewTable(db, table) {
+  state.selectedDB = db;
+  state.selectedTable = table;
+  state.open.add(db);
+  renderTree();
+  $('#btn-backup').disabled = false;
+  const sql = 'SELECT * FROM `' + db + '`.`' + table + '` LIMIT 100';
+  $('#sql').value = sql;
+  await runQuery(sql, 'read', '', db + '.' + table);
+}
+
+$('#btn-tree-refresh').addEventListener('click', loadTree);
+
+/* ---------- 执行 SQL ---------- */
+
+function firstKeyword(sql) {
+  const cleaned = String(sql || '')
+    .replace(/^\s+/, '')
+    .replace(/^(\/\*[\s\S]*?\*\/|--[^\n]*\n|#[^\n]*\n|\s+)+/, '')
+    .replace(/^[(\s]+/, '');
+  const m = cleaned.match(/^[A-Za-z_]+/);
+  return m ? m[0].toUpperCase() : '';
+}
+
+function needsDanger(sql) {
+  return DESTRUCTIVE.includes(firstKeyword(sql));
+}
+
+async function runQuery(sql, mode, confirmDB, title) {
+  if (!state.currentConn) { toast('先选一条连接', true); return; }
+  const body = {
+    conn: state.currentConn,
+    db: state.selectedDB || '',
+    sql: sql,
+    mode: mode,
+    confirm_db: confirmDB || '',
+  };
+  $('#res-title').textContent = title || '结果';
+  $('#res-meta').hidden = true;
+  try {
+    const d = await api('api/query', { method: 'POST', body: JSON.stringify(body) });
+    if (d.ok === false) {
+      renderError(d.error || '执行失败');
+      return;
+    }
+    renderResult(d);
+  } catch (e) {
+    renderError(e.message);
+    toast(e.message, true);
+  }
+}
+
+function renderError(msg) {
+  $('#result').innerHTML = '<div class="empty" style="padding:22px;white-space:pre-wrap;text-align:left">' +
+    '❌ ' + esc(msg) + '</div>';
+}
+
+function renderResult(d) {
+  const box = $('#result');
+  const cols = d.columns || [];
+  const rows = d.rows || [];
+  let html = '';
+  if (cols.length) {
+    html += '<table class="res"><thead><tr>';
+    for (const c of cols) html += '<th>' + esc(c) + '</th>';
+    html += '</tr></thead><tbody>';
+    for (const r of rows) {
+      html += '<tr>';
+      for (let i = 0; i < cols.length; i++) {
+        const v = r[i] === undefined ? '' : r[i];
+        const isNull = v === 'NULL';
+        html += '<td class="' + (isNull ? 'nullv' : '') + '" title="' + esc(v) + '">' + esc(v) + '</td>';
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+    if (!rows.length) html += '<div class="empty" style="padding:18px">查询成功，但没有数据。</div>';
+  } else {
+    html = '<div class="empty" style="padding:22px">执行成功。' +
+      (d.affected_known === false ? '<br>mysql 客户端不回传影响行数，所以这里不显示「影响 N 行」。' : '') +
+      '</div>';
+  }
+  box.innerHTML = html;
+
+  const bits = [];
+  if (d.mode === 'read') bits.push('只读');
+  if (d.mode === 'write') bits.push('写');
+  if (d.mode === 'destructive') bits.push('破坏性');
+  bits.push((d.row_count || 0) + ' 行');
+  bits.push((d.duration_ms || 0) + ' ms');
+  if (d.truncated) bits.push('已截断');
+  $('#res-meta').hidden = false;
+  $('#res-meta').textContent = bits.join(' · ');
+  // 破坏性结果用红胶囊：绿色会让人以为「刚才是安全操作」
+  $('#res-meta').className = 'pill' + (d.mode === 'read' ? '' : (d.mode === 'destructive' ? ' err' : ' ok'));
+
+  for (const w of (d.warnings || [])) toast(w);
+  if (d.warnings && d.warnings.length) {
+    box.insertAdjacentHTML('beforeend',
+      '<div class="hint" style="padding:8px 10px">' + d.warnings.map(esc).join('<br>') + '</div>');
+  }
+}
+
+function askDanger(title, tip, stmt, db, onOK) {
+  $('#danger-title').textContent = title;
+  $('#danger-tip').innerHTML = tip;
+  $('#danger-stmt').textContent = stmt;
+  const input = $('#danger-db');
+  input.value = '';
+  input.placeholder = db || '（先选择库）';
+  $('#danger-mask').classList.add('show');
+  setTimeout(() => input.focus(), 40);
+
+  const close = () => {
+    $('#danger-mask').classList.remove('show');
+    $('#btn-danger-ok').onclick = null;
+  };
+  $('#btn-danger-cancel').onclick = close;
+  $('#danger-mask').onclick = (e) => { if (e.target.id === 'danger-mask') close(); };
+  $('#btn-danger-ok').onclick = () => {
+    if ((input.value || '').trim() !== db) {
+      toast('库名不对：请完整输入「' + db + '」', true);
+      input.focus();
+      return;
+    }
+    close();
+    onOK();
+  };
+}
+
+$('#btn-run').addEventListener('click', () => {
+  const sql = $('#sql').value.trim();
+  if (!sql) { toast('先写一条 SQL', true); return; }
+  if (!state.currentConn) { toast('先选一条连接', true); return; }
+  const mode = state.writeMode ? 'write' : 'read';
+  const kw = firstKeyword(sql);
+  if (mode === 'read' && !['SELECT','SHOW','DESC','DESCRIBE','EXPLAIN'].includes(kw)) {
+    toast('只读模式只允许 SELECT / SHOW / DESC / EXPLAIN；要执行 ' + kw + ' 请打开写模式', true);
+    return;
+  }
+  if (mode === 'write' && needsDanger(sql)) {
+    const db = state.selectedDB || (state.connections.find(c => c.id === state.currentConn) || {}).database || '';
+    askDanger(
+      '确认执行 ' + kw,
+      '这是破坏性语句，可能让数据回不来。<br>执行前会记审计；<b>请先确认已备份</b>。',
+      sql,
+      db,
+      () => runQuery(sql, 'write', db, kw + ' 结果')
+    );
+    return;
+  }
+  runQuery(sql, mode, '', '查询结果');
+});
+
+$('#btn-explain').addEventListener('click', () => {
+  const sql = $('#sql').value.trim();
+  if (!sql) { toast('先写一条 SQL', true); return; }
+  if (needsDanger(sql)) { toast('EXPLAIN 只对查询类语句有用', true); return; }
+  if (!state.currentConn) { toast('先选一条连接', true); return; }
+  runQuery('EXPLAIN ' + sql, 'read', '', '执行计划');
+});
+
+$('#sql').addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault();
+    $('#btn-run').click();
+  }
+});
+
+/* ---------- 只读 / 写模式 ---------- */
+
+$('#write-toggle').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  if (on) {
+    const ok = confirm('切到写模式后，执行的 SQL 会真的改动数据库。\n\n确定要打开写模式吗？');
+    if (!ok) { e.target.checked = false; return; }
+  }
+  state.writeMode = on;
+  $('#mode-box').classList.toggle('write', on);
+  $('#mode-text').textContent = on ? '写模式（危险）' : '只读模式';
+  $('#write-warn').hidden = !on;
+  $('#sql-hint').textContent = on
+    ? '写模式：Ctrl+Enter 执行 · 危险语句要输入库名确认'
+    : 'Ctrl+Enter 执行 · 只会执行第一条语句';
+  toast(on ? '已切到写模式：写操作会改数据' : '已回到只读模式');
+});
+
+/* ---------- 备份 / 恢复 ---------- */
+
+async function loadBackups() {
+  try {
+    const d = await api('api/backups');
+    state.backups = d.backups || [];
+    if (d.dir) { setPill('#backup-dir', d.dir); }
+    renderBackups();
+  } catch (e) { toast('读取备份失败：' + e.message, true); }
+}
+
+function renderBackups() {
+  const box = $('#backups');
+  if (!state.backups.length) {
+    box.innerHTML = '<div class="empty" style="padding:16px">还没有备份。选中一个库后点「备份此库」会导出到这里。</div>';
+    return;
+  }
+  let html = '';
+  for (const b of state.backups) {
+    html += '<div class="bak">' +
+      '<div><div class="name">' + esc(b.name) + '</div>' +
+      '<div class="meta">' + esc(b.db) + ' · ' + humanSize(b.size) + ' · ' + esc(b.mtime) + '</div></div>' +
+      '<div class="ops">' +
+      '<a class="btn sm" href="api/backups/' + encodeURIComponent(b.name) + '" download>下载</a>' +
+      '<button class="btn sm danger" data-restore="' + esc(b.name) + '" data-db="' + esc(b.db) + '">恢复</button>' +
+      '</div></div>';
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('[data-restore]').forEach(el => el.addEventListener('click', () => askRestore(el.dataset.db, el.dataset.restore)));
+}
+
+async function doBackup() {
+  if (!state.currentConn) { toast('先选一条连接', true); return; }
+  const db = state.selectedDB || (state.connections.find(c => c.id === state.currentConn) || {}).database || '';
+  if (!db) { toast('先选一个库（点左侧的库名展开表）', true); return; }
+  $('#btn-backup').disabled = true;
+  toast('正在备份 ' + db + ' …');
+  try {
+    const d = await api('api/backup', { method: 'POST', body: JSON.stringify({ conn: state.currentConn, db: db }) });
+    toast('已备份：' + d.file + '（' + humanSize(d.size) + '，' + d.duration_ms + 'ms）');
+    await loadBackups();
+  } catch (e) { toast(e.message, true); }
+  finally { $('#btn-backup').disabled = false; }
+}
+
+$('#btn-backup').addEventListener('click', doBackup);
+$('#btn-backup-refresh').addEventListener('click', loadBackups);
+
+function askRestore(db, file) {
+  if (!state.currentConn) { toast('先选一条连接', true); return; }
+  askDanger(
+    '恢复数据库',
+    '恢复会<b>覆盖</b>「' + esc(db) + '」里现有的数据；插件会先自动做一次备份，但还是建议你确认一下。<br>' +
+    '备份文件：<code>' + esc(file) + '</code>',
+    '恢复 ' + file + ' → ' + db,
+    db,
+    async () => {
+      state.selectedDB = db;
+      toast('正在恢复，大库可能要几分钟…');
+      try {
+        const d = await api('api/restore', {
+          method: 'POST',
+          body: JSON.stringify({ conn: state.currentConn, db: db, file: file, confirm_db: db }),
+        });
+        showOutput('恢复完成',
+          db + ' · ' + d.duration_ms + 'ms · 恢复前自动备份：' + d.backup,
+          '备份文件 ' + d.file + ' 已恢复进 ' + d.db + '。');
+        await loadBackups();
+        await loadTree();
+      } catch (e) { toast(e.message, true); }
+    }
+  );
+}
+
+/* ---------- 启动 ---------- */
+
+(async function boot() {
+  await loadConfig();
+  await loadConnections();
+  await loadEnv(false);
+  await loadBackups();
+  await loadTree();
+  if (!state.connections.length) {
+    toast('还没有连接：点「＋ 新建连接」填主机、用户名、密码', false);
+  }
+})();
+</script>
+</body>
+</html>

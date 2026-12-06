@@ -13,6 +13,9 @@
 /dev-home/
 /tmp/
 *.log
+# 插件在 PANEL_HOME 没配好时会把审计日志写进自己的包目录（logs/），
+# 那是运行时产物，不能跟着源码进仓库（2026-12-06 在 docker 插件下真捡到过一条）。
+/plugins/*/logs/
 
 # 编辑器 / 系统文件
 .idea/

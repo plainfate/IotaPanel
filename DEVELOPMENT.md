@@ -829,3 +829,28 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 | `https-front` | Go | TLS 反代；自签（带 SAN）/已有证书/ACME 三种模式；证书热加载 |
 | `mcp-agent` | Go | MCP Streamable HTTP；Bearer 令牌；命令超时与进程树回收；只读端点回环校验 |
 | `cron` | Go | 管理系统 crontab：行尾标记区分面板/手工条目、人话时间描述与下次运行时间、立即运行一次 |
+| `firewall` | Go | 四套后端（ufw/nft/iptables/firewalld）同一抽象；只用独立表/链、从不碰别人的规则；「预演 → 应用 → 30 秒不确认就自动回滚」；删放行 SSH 的规则要显式确认 |
+| `database` | Go | 凭据 AES-GCM 加密落盘（读不到 `JWT_SECRET` 就拒绝保存）；只读 / 写 / 破坏性三级授权；恢复前自动先备份现网数据 |
+| `docker` | Go | 只用 docker CLI + `--format '{{json .}}'`（不引 SDK）；删容器要手打名字；长任务后台执行 + 进度查询；compose 新旧命令启动时自动探测 |
+
+### 各插件的外部依赖
+
+官方插件都**不引重量级第三方库**，但有若干个依赖系统里的可执行文件。部署前对照这张表：
+
+| 插件 | 依赖的系统命令 | 缺了会怎样 |
+|---|---|---|
+| `hello` | 无 | — |
+| `file-manager` | 无 | — |
+| `resource-monitor` | 无（各平台走各自的采集实现） | 非 Linux 平台显示「当前平台不支持」 |
+| `terminal` | 无（用 creack/pty） | Windows 没有 PTY，页面提示改用 SSH |
+| `https-front` | `openssl`（仅「自签证书」模式需要） | 没有就只能选「使用已有证书」 |
+| `mcp-agent` | 无 | — |
+| `cron` | `crontab` | 页面明确说明「没装 cron」与怎么装，不白屏 |
+| `firewall` | `ufw` / `nft` / `iptables` / `firewall-cmd` 里至少一个；持久化时还要 `netfilter-persistent` | 一个都没有：降级为只读，只列本机监听端口；没有持久化工具：面板拒绝改 `/etc`，并告诉你可以怎么做 |
+| `database` | `mysql`（或 `mariadb`）客户端、`mysqldump` | 提示装 `default-mysql-client`；没有客户端连不上任何库 |
+| `docker` | `docker` CLI；compose 功能还需要 `docker compose`（v2 插件）或 `docker-compose`（v1 独立程序） | 提示「未安装或当前用户无 docker 权限」；两种 compose 会在启动时探测，日志里会写明选了哪个 |
+
+> 发布包只把 `firewall` / `database` / `docker` 放进 **linux 行**：三者都能三平台编译，
+> 但它们管的都是 Linux 才有的东西（iptables/nft、mysql 客户端、docker），
+> Windows/macOS 上装了只会显示「当前平台不支持」——见 `docs/M3-design.md` §1.1。
+

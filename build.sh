@@ -21,7 +21,9 @@ GO="${GO:-go}"
 OUT=bin
 
 # 默认插件（Linux/macOS 全量；Windows 目标由 package.sh 显式传入）
-PLUGINS="${PLUGINS:-file-manager resource-monitor hello terminal https-front mcp-agent cron}"
+# firewall / database / docker 是 M3 的 Linux 专用插件（能三平台编译，但只在 Linux 上有意义），
+# 发布包只放 linux 行；这里收进默认列表，是为了本地开发版与 linux 发布版插件集一致。
+PLUGINS="${PLUGINS:-file-manager resource-monitor hello terminal https-front mcp-agent cron firewall database docker}"
 
 echo "[1/4] 清理旧的内嵌插件包…"
 rm -rf internal/embed/plugins

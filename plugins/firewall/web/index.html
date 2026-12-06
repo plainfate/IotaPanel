@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Copyright (C) 2026 plainfate <https://github.com/plainfate>
+  防火墙插件页面：看规则、加规则、删规则、改默认策略。
+  设计原则：能用人话就不用术语（「任何来源都能连 22 端口」而不是「any -> 22/tcp accept」）；
+  危险操作先给命令预览，应用后进 30 秒倒计时，不确认就自动回滚。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>防火墙</title>
+<style>
+  /* 与面板主体同一套莫奈配色：iframe 读不到父页面变量，所以把四套色板原样搬过来，
+     再由脚本按 localStorage 里的 mp-theme 选中（同源，可直接读）。 */
+  :root {
+    --bg: #f6f4ef; --bg-2: #efece3; --panel: #ffffff; --panel-2: #f1f2ec;
+    --border: #e3ddd0; --text: #3d3a33; --muted: #8b8678;
+    --accent: #7d9b76; --accent-hi: #5e7f58; --accent-soft: rgba(125,155,118,.13);
+    --ok: #7fa05e; --warn: #d9a441; --danger: #c2715f;
+    --radius: 12px; --shadow: 0 6px 24px rgba(92,82,60,.09);
+  }
+  body[data-theme="ocean"] {
+    --bg: #f2f5f7; --bg-2: #e9eef2; --panel-2: #eef3f6; --border: #dde4e9;
+    --text: #33393f; --muted: #7e8a94;
+    --accent: #7d9db5; --accent-hi: #5b7f99; --accent-soft: rgba(125,157,181,.13);
+    --ok: #6f9a8e; --warn: #cfa94b; --danger: #b9796b;
+    --shadow: 0 6px 24px rgba(60,74,88,.09);
+  }
+  body[data-theme="rose"] {
+    --bg: #faf5f2; --bg-2: #f4ebe6; --panel-2: #f8f0ec; --border: #e8dcd5;
+    --text: #443a36; --muted: #9a847c;
+    --accent: #b5737a; --accent-hi: #94555c; --accent-soft: rgba(181,115,122,.13);
+    --ok: #8fa06b; --warn: #d9a441; --danger: #c46a5a;
+    --shadow: 0 6px 24px rgba(110,70,60,.09);
+  }
+  body[data-theme="lilac"] {
+    --bg: #f6f4f9; --bg-2: #eeebf3; --panel-2: #f3f0f8; --border: #e3deec;
+    --text: #3b3745; --muted: #8b839a;
+    --accent: #8d7ba8; --accent-hi: #6d5c8c; --accent-soft: rgba(141,123,168,.13);
+    --ok: #7a9b7a; --warn: #d5a24e; --danger: #bd7a70;
+    --shadow: 0 6px 24px rgba(70,60,92,.09);
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 22px 40px; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
+  h1 { font-size: 19px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; color: var(--text); }
+  h2 { font-size: 15px; margin: 0 0 10px; color: var(--text); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 16px; line-height: 1.7; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px;
+    color: var(--muted); background: var(--panel); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--accent-soft); }
+  .pill.warn { color: var(--warn); border-color: var(--warn); background: rgba(217,164,65,.12); }
+  .pill.err { color: var(--danger); border-color: var(--danger); background: rgba(194,113,95,.10); }
+  .btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 9px;
+    padding: 7px 13px; font-size: 13px; cursor: pointer; transition: .15s; }
+  .btn:hover { border-color: var(--accent); color: var(--accent-hi); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hi); color: #fff; }
+  .btn.danger { color: var(--danger); border-color: rgba(194,113,95,.45); background: var(--panel); }
+  .btn.danger:hover { background: rgba(194,113,95,.10); border-color: var(--danger); color: var(--danger); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
+  .banner { display: flex; gap: 10px; align-items: flex-start; border-radius: 10px; padding: 11px 14px;
+    font-size: 13px; line-height: 1.7; margin-bottom: 14px;
+    background: rgba(217,164,65,.12); border: 1px solid var(--warn); color: var(--text); }
+  .banner b { color: var(--warn); }
+  .banner.info { background: var(--accent-soft); border-color: var(--accent); }
+  .rules { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .rules th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12.5px;
+    border-bottom: 1px solid var(--border); padding: 6px 8px; white-space: nowrap; }
+  .rules td { border-bottom: 1px dashed var(--border); padding: 9px 8px; vertical-align: top; }
+  .rules tr:last-child td { border-bottom: none; }
+  .rules .num { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .tag { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11.5px;
+    border: 1px solid var(--border); color: var(--muted); }
+  .tag.allow { color: var(--ok); border-color: var(--ok); background: var(--accent-soft); }
+  .tag.deny { color: var(--danger); border-color: rgba(194,113,95,.45); background: rgba(194,113,95,.10); }
+  .tag.managed { color: var(--accent-hi); border-color: var(--accent); background: var(--accent-soft); }
+  .muted { color: var(--muted); }
+  .empty { text-align: center; color: var(--muted); padding: 26px 10px; line-height: 1.9; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .field input[type=text], .field input[type=number], .field select {
+    width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; outline: none; }
+  .field input:focus, .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .preview { background: var(--accent-soft); border: 1px dashed var(--accent); border-radius: 9px;
+    padding: 10px 12px; font-size: 12.5px; margin-bottom: 12px; line-height: 1.7; color: var(--text); }
+  .preview code { background: var(--panel); border: 1px solid var(--border); border-radius: 5px;
+    padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .preview .bad { color: var(--danger); }
+  .preview .warn { color: var(--warn); }
+  .cmds { margin: 6px 0 0; padding-left: 18px; }
+  .cmds li { margin: 2px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+  .mask { position: fixed; inset: 0; background: rgba(61,58,51,.35); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .mask.show { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%;
+    max-width: 620px; max-height: 88vh; overflow: auto; padding: 20px 22px; box-shadow: var(--shadow); }
+  .modal h2 { font-size: 16px; margin: 0 0 4px; }
+  .modal .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 14px; line-height: 1.7; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 12px; line-height: 1.6; }
+  #countdown { position: sticky; top: 0; z-index: 40; display: none; margin-bottom: 14px;
+    background: var(--panel); border: 1px solid var(--accent); border-left: 5px solid var(--accent);
+    border-radius: 10px; padding: 12px 16px; box-shadow: var(--shadow); }
+  #countdown.show { display: block; }
+  #countdown .cd-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #countdown .cd-title { font-weight: 600; font-size: 13.5px; }
+  #countdown .cd-left { margin-left: auto; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--accent-hi); }
+  #countdown .cd-bar { height: 5px; border-radius: 99px; background: var(--bg-2); margin: 9px 0 10px; overflow: hidden; }
+  #countdown .cd-fill { height: 100%; width: 100%; background: var(--accent); transition: width .9s linear; }
+  #countdown .cd-ops { display: flex; gap: 8px; justify-content: flex-end; }
+  .cd-cmds { font-size: 12px; color: var(--muted); margin-bottom: 8px; word-break: break-all; }
+  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--text);
+    color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0;
+    transition: .2s; pointer-events: none; z-index: 60; box-shadow: var(--shadow); }
+  #toast.show { opacity: .95; }
+  #toast.err { background: var(--danger); }
+</style>
+</head>
+<body>
+
+<h1>🛡 防火墙</h1>
+<div class="sub">面板只碰自己那套规则：nftables 用独立表、iptables 用独立链，系统里别人加的规则不会被重写。</div>
+
+<div class="bar">
+  <span class="pill" id="pill-backend">检查中…</span>
+  <span class="pill" id="pill-policy" hidden></span>
+  <span class="pill" id="pill-count" hidden></span>
+  <span style="flex:1"></span>
+  <button class="btn" id="btn-persist" hidden>落盘持久化</button>
+  <button class="btn" id="btn-refresh">刷新</button>
+</div>
+
+<div id="ssh-banner" class="banner" hidden></div>
+
+<div id="countdown">
+  <div class="cd-head">
+    <span class="cd-title">规则已应用。30 秒内点「保持生效」，否则自动回滚</span>
+    <span class="cd-left">⏳ <span id="cd-left">30</span>s</span>
+  </div>
+  <div class="cd-bar"><div class="cd-fill" id="cd-fill"></div></div>
+  <div class="cd-cmds" id="cd-cmds"></div>
+  <div class="cd-ops">
+    <button class="btn primary" id="btn-keep">保持生效</button>
+    <button class="btn danger" id="btn-undo">立即回滚</button>
+  </div>
+</div>
+
+<!-- 降级说明 -->
+<div class="card" id="degraded" hidden>
+  <h2 id="degraded-title">未检测到受支持的防火墙</h2>
+  <div class="sub" id="degraded-reason" style="margin-bottom:10px"></div>
+  <div id="degraded-ports"></div>
+</div>
+
+<!-- 规则表 -->
+<div class="card" id="rules-card" hidden>
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+    <h2 style="margin:0">当前规则</h2>
+    <span class="muted" id="rules-hint" style="font-size:12.5px"></span>
+  </div>
+  <div id="rules-body"><div class="empty">正在读取规则…</div></div>
+</div>
+
+<!-- 新增规则 -->
+<div class="card" id="add-card" hidden>
+  <h2>新增一条规则</h2>
+  <div class="sub" style="margin-bottom:12px">填完先看下面的命令预览——真正执行的命令跟它一字不差；应用后还有 30 秒后悔时间。</div>
+  <div class="row">
+    <div class="field">
+      <label for="f-action">动作</label>
+      <select id="f-action">
+        <option value="allow">放行（允许连进来）</option>
+        <option value="deny">拒绝（挡在外面）</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-proto">协议</label>
+      <select id="f-proto">
+        <option value="tcp">TCP（网站、SSH 都用它）</option>
+        <option value="udp">UDP（DNS、游戏、VPN 等）</option>
+        <option value="any">两种都算</option>
+      </select>
+    </div>
+  </div>
+  <div class="row">
+    <div class="field">
+      <label for="f-port">端口或端口段（留空 = 全部端口）</label>
+      <input type="text" id="f-port" placeholder="例如 8080，或 1000:2000">
+    </div>
+    <div class="field">
+      <label for="f-source">来源（留空 = 任何来源）</label>
+      <input type="text" id="f-source" placeholder="例如 192.168.31.0/24 或 10.0.0.5">
+    </div>
+  </div>
+  <div class="field">
+    <label for="f-comment">备注（可选，方便以后认出这条规则）</label>
+    <input type="text" id="f-comment" placeholder="例如：只让家里网段连后台">
+  </div>
+  <div class="preview" id="add-preview">填好后这里会显示「这条规则到底放行/拒绝了什么」和将执行的命令。</div>
+  <div style="display:flex;gap:8px;justify-content:flex-end">
+    <button class="btn primary" id="btn-apply-add">应用并进入倒计时</button>
+  </div>
+</div>
+
+<!-- 默认策略 -->
+<div class="card" id="policy-card" hidden>
+  <h2>默认策略</h2>
+  <div class="sub" id="policy-text" style="margin-bottom:12px"></div>
+  <div class="banner" style="margin-bottom:12px">
+    <span>⚠</span>
+    <div>默认策略决定「没被任何规则命中的流量怎么办」。改成「拒绝入站」以后，只有明确放行的端口能连进来——
+      <b>包括你正在用的 SSH</b>。所以这里要二次确认，并且应用后同样有 30 秒倒计时。</div>
+  </div>
+  <button class="btn" id="btn-policy">修改默认策略…</button>
+</div>
+
+<!-- 删除确认弹窗 -->
+<div class="mask" id="del-mask">
+  <div class="modal">
+    <h2>删除这条规则？</h2>
+    <div class="hint" id="del-human"></div>
+    <div class="preview" id="del-preview"></div>
+    <label class="check" id="del-force-wrap" hidden>
+      <input type="checkbox" id="del-force">
+      <span>我知道这会断开当前的 SSH 连接，仍然要删</span>
+    </label>
+    <div class="modal-foot">
+      <button class="btn" id="del-cancel">取消</button>
+      <button class="btn danger" id="del-ok">删除并进入倒计时</button>
+    </div>
+  </div>
+</div>
+
+<!-- 默认策略弹窗 -->
+<div class="mask" id="policy-mask">
+  <div class="modal">
+    <h2>修改默认策略</h2>
+    <div class="hint">这一步很容易把自己关在门外：请如实填写当前 SSH 端口，面板会用它对一下系统里检测到的端口。</div>
+    <div class="row">
+      <div class="field">
+        <label for="p-in">入站（别人连进来）</label>
+        <select id="p-in">
+          <option value="accept">允许（默认放行）</option>
+          <option value="drop">拒绝（只放行已明确的端口）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="p-out">出站（本机连出去）</label>
+        <select id="p-out">
+          <option value="accept">允许</option>
+          <option value="drop">拒绝</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="p-ssh">当前 SSH 端口</label>
+      <input type="text" id="p-ssh" placeholder="例如 22">
+    </div>
+    <div class="preview" id="policy-preview"></div>
+    <label class="check">
+      <input type="checkbox" id="p-confirm">
+      <span>我确认要改默认策略，并且已经保留了另一个可用的登录方式（控制台 / 备用 SSH 会话）</span>
+    </label>
+    <div class="modal-foot">
+      <button class="btn" id="policy-cancel">取消</button>
+      <button class="btn danger" id="policy-ok">应用并进入倒计时</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+
+// 与面板主体保持一致的主题（同源，可直接读 localStorage）。
+// 兜底必须是浅色 sage：面板默认就是浅色莫奈主题，兜底成深色会让整页发黑。
+(function initTheme() {
+  const t = localStorage.getItem('mp-theme') || 'sage';
+  document.body.dataset.theme = ['sage', 'ocean', 'rose', 'lilac'].includes(t) ? t : 'sage';
+})();
+
+let status = null;
+let rules = [];
+let backendName = '';
+let pendingRollback = null;   // {id, timer, left, window}
+let delTarget = null;
+let addPlanTimer = null;
+let lastDeleted = null;       // 删除时记住「这条规则原来是什么样」，用于「恢复刚才那条」
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function toast(msg, isErr) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.className = ''; }, 3000);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+  let data = null;
+  try { data = await res.json(); } catch { /* 非 JSON */ }
+  if (!res.ok) {
+    const e = new Error((data && data.error) || ('HTTP ' + res.status));
+    e.data = data;
+    throw e;
+  }
+  return data;
+}
+
+function setPill(sel, text, cls) {
+  const el = $(sel);
+  if (!text) { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = 'pill' + (cls ? ' ' + cls : '');
+}
+
+/* ---------- 状态与规则 ---------- */
+async function load() {
+  try {
+    status = await api('api/status');
+  } catch (e) {
+    $('#pill-backend').textContent = '读取状态失败';
+    $('#pill-backend').className = 'pill err';
+    return;
+  }
+  backendName = status.backend || '';
+  renderStatus();
+
+  if (!status.supported) {
+    $('#degraded').hidden = false;
+    $('#degraded-reason').textContent = status.reason || '';
+    const ports = status.listening_ports || [];
+    $('#degraded-ports').innerHTML = ports.length
+      ? '<div class="muted" style="font-size:12.5px;margin-bottom:6px">这台机器当前在监听的端口（只读，来自 ss -ltn）：</div>' +
+        '<div>' + ports.map(p => `<span class="tag">${esc(p)}</span>`).join(' ') + '</div>'
+      : '<div class="muted" style="font-size:12.5px">（也读不到端口占用情况：系统里可能没有 ss 命令）</div>';
+    $('#rules-card').hidden = true;
+    $('#add-card').hidden = true;
+    $('#policy-card').hidden = true;
+    $('#btn-persist').hidden = true;
+    return;
+  }
+  $('#degraded').hidden = true;
+  $('#rules-card').hidden = false;
+  $('#add-card').hidden = false;
+  $('#policy-card').hidden = false;
+  $('#btn-persist').hidden = false;
+  renderPolicy();
+  await loadRules();
+}
+
+function renderStatus() {
+  if (!status) return;
+  if (status.supported) {
+    setPill('#pill-backend', '后端：' + (status.backend_label || status.backend), 'ok');
+  } else {
+    setPill('#pill-backend', '未检测到受支持的防火墙', 'err');
+  }
+  setPill('#pill-count', status.supported ? `规则 ${status.count || 0} 条（面板 ${status.managed_count || 0} / 手工 ${status.manual_count || 0}）` : '');
+
+  const banner = $('#ssh-banner');
+  const ssh = status.ssh_ports || [];
+  if (status.supported && ssh.length) {
+    banner.hidden = false;
+    banner.innerHTML = `<span>⚠</span><div><b>检测到 SSH 端口 ${ssh.map(esc).join('、')}</b>：` +
+      `删除「放行这些端口」的规则会让当前连接立刻断开，面板会先拦一次；改默认策略也要用它做校验。</div>`;
+  } else {
+    banner.hidden = true;
+  }
+}
+
+function renderPolicy() {
+  if (!status || !status.supported) return;
+  const din = status.default_in === 'drop' ? '拒绝' : '允许';
+  const dout = status.default_out === 'drop' ? '拒绝' : '允许';
+  $('#policy-text').innerHTML = `当前：<b>入站 ${esc(din)}</b>（没被规则命中的连接${din === '拒绝' ? '一律挡掉' : '一律放行'}），` +
+    `<b>出站 ${esc(dout)}</b>。`;
+}
+
+function actionTag(r) {
+  return r.action === 'deny'
+    ? '<span class="tag deny">拒绝</span>'
+    : '<span class="tag allow">放行</span>';
+}
+
+function humanPort(r) {
+  if (!r.port) return '全部端口';
+  return String(r.port).replace(':', '–');
+}
+
+function humanProto(r) {
+  if (r.proto === 'udp') return 'UDP';
+  if (r.proto === 'any') return 'TCP+UDP';
+  return 'TCP';
+}
+
+async function loadRules() {
+  try {
+    const d = await api('api/rules');
+    if (!d.supported) { $('#rules-body').innerHTML = '<div class="empty">' + esc(d.reason || '') + '</div>'; return; }
+    rules = d.rules || [];
+    renderRules();
+  } catch (e) {
+    $('#rules-body').innerHTML = '<div class="empty">读取规则失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderRules() {
+  const box = $('#rules-body');
+  if (!rules.length) {
+    box.innerHTML = '<div class="empty">这套防火墙里还没有规则。<br>下面「新增一条规则」先放行你要用的端口（比如网站 443、SSH 22）。</div>';
+    $('#rules-hint').textContent = '';
+    return;
+  }
+  $('#rules-hint').textContent = '人话：下面每一行就是「谁能连哪个端口」';
+  const head = '<table class="rules"><thead><tr>' +
+    '<th>动作</th><th>协议</th><th>端口</th><th>来源</th><th>命中次数</th><th>归属</th><th></th>' +
+    '</tr></thead><tbody>';
+  const rows = rules.map(r => {
+    const warn = r.warning ? ` <span class="tag warn" title="${esc(r.warning)}">SSH</span>` : '';
+    const hits = r.has_hits ? `<span class="num">${esc(r.hits)}</span>` : '<span class="muted">—</span>';
+    const own = r.managed ? '<span class="tag managed">面板</span>' : '<span class="tag">手工</span>';
+    const comment = r.comment ? `<div class="muted" style="font-size:12px">${esc(r.comment)}</div>` : '';
+    return `<tr>
+      <td>${actionTag(r)}${warn}</td>
+      <td>${humanProto(r)}</td>
+      <td><b>${esc(humanPort(r))}</b></td>
+      <td>${r.source ? esc(r.source) : '任何来源'}${comment}</td>
+      <td>${hits}</td>
+      <td>${own}</td>
+      <td style="text-align:right"><button class="btn sm danger" data-del="${esc(r.id)}">删除</button></td>
+    </tr>
+    <tr><td colspan="7" style="border-bottom:1px dashed var(--border);padding-top:0;color:var(--muted);font-size:12.5px">${esc(r.human)}</td></tr>`;
+  }).join('');
+  box.innerHTML = head + rows + '</tbody></table>';
+  box.querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', () => openDelete(el.dataset.del)));
+}
+
+/* ---------- 命令预览（新增） ---------- */
+function currentRule() {
+  return {
+    action: $('#f-action').value,
+    proto: $('#f-proto').value,
+    port: $('#f-port').value.trim(),
+    source: $('#f-source').value.trim(),
+    comment: $('#f-comment').value.trim(),
+  };
+}
+
+function schedulePreview() {
+  clearTimeout(addPlanTimer);
+  addPlanTimer = setTimeout(previewAdd, 220);
+}
+
+async function previewAdd() {
+  const box = $('#add-preview');
+  const rule = currentRule();
+  try {
+    const d = await api('api/plan', { method: 'POST', body: JSON.stringify({ op: 'add', rule }) });
+    if (!d.supported) { box.innerHTML = esc(d.reason || '当前不可用'); return; }
+    if (d.error) { box.innerHTML = `<span class="bad">${esc(d.error)}</span>`; return; }
+    const cmds = (d.commands || []).map(c => `<li>${esc(c)}</li>`).join('');
+    const warns = (d.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('');
+    box.innerHTML = `这条规则的意思是：<b>${esc(d.human || '')}</b>` +
+      (cmds ? `<div style="margin-top:6px">将执行：</div><ul class="cmds">${cmds}</ul>` : '<div class="warn">没有任何命令要执行（可能已经是这个状态）</div>') +
+      warns;
+  } catch (e) {
+    box.innerHTML = `<span class="bad">预览失败：${esc(e.message)}</span>`;
+  }
+}
+
+/* ---------- 应用 / 倒计时 ---------- */
+async function applyChange(op, rule, force) {
+  const body = { op, rule, force: !!force, backend: backendName };
+  const d = await api('api/apply', { method: 'POST', body: JSON.stringify(body) });
+  startCountdown(d);
+  await loadRules();
+  return d;
+}
+
+function startCountdown(d) {
+  stopCountdown();
+  const total = d.expires_in || 30;
+  pendingRollback = { id: d.rollback_id, left: total, total };
+  $('#countdown').classList.add('show');
+  $('#cd-cmds').textContent = (d.commands && d.commands.length) ? '已执行：' + d.commands.join('  &&  ') : '';
+  $('#cd-left').textContent = total;
+  $('#cd-fill').style.width = '100%';
+  $('#btn-keep').disabled = false;
+  $('#btn-undo').disabled = false;
+  pendingRollback.timer = setInterval(() => {
+    if (!pendingRollback) return;
+    pendingRollback.left -= 1;
+    $('#cd-left').textContent = Math.max(0, pendingRollback.left);
+    $('#cd-fill').style.width = Math.max(0, (pendingRollback.left / pendingRollback.total) * 100) + '%';
+    if (pendingRollback.left <= 0) {
+      stopCountdown();
+      toast('没点「保持生效」，已经自动回滚了');
+      loadRules();
+    }
+  }, 1000);
+}
+
+function stopCountdown() {
+  if (pendingRollback && pendingRollback.timer) clearInterval(pendingRollback.timer);
+  pendingRollback = null;
+  $('#countdown').classList.remove('show');
+}
+
+$('#btn-keep').addEventListener('click', async () => {
+  if (!pendingRollback) return;
+  const id = pendingRollback.id;
+  try {
+    await api('api/apply/' + encodeURIComponent(id) + '/confirm', { method: 'POST' });
+    stopCountdown();
+    toast('已保持生效');
+    loadRules();
+  } catch (e) { toast(e.message, true); }
+});
+
+$('#btn-undo').addEventListener('click', async () => {
+  if (!pendingRollback) return;
+  const id = pendingRollback.id;
+  const btn = $('#btn-undo');
+  btn.disabled = true;
+  try {
+    await api('api/rollback/' + encodeURIComponent(id), { method: 'POST' });
+    stopCountdown();
+    toast('已恢复到应用前的状态');
+    loadRules();
+  } catch (e) { toast(e.message, true); btn.disabled = false; }
+});
+
+$('#btn-apply-add').addEventListener('click', async () => {
+  const btn = $('#btn-apply-add');
+  btn.disabled = true;
+  try {
+    await applyChange('add', currentRule());
+    $('#f-port').value = '';
+    $('#f-comment').value = '';
+    previewAdd();
+    toast('规则已应用，30 秒内可随时回滚');
+  } catch (e) {
+    toast(e.message, true);
+  } finally { btn.disabled = false; }
+});
+
+/* ---------- 删除 ---------- */
+async function openDelete(id) {
+  const r = rules.find(x => x.id === id);
+  if (!r) return;
+  delTarget = r;
+  $('#del-human').textContent = r.human || '';
+  $('#del-force-wrap').hidden = true;
+  $('#del-force').checked = false;
+  $('#del-preview').innerHTML = '读取将执行的命令…';
+  $('#del-mask').classList.add('show');
+  await refreshDeletePreview(false);
+}
+
+async function refreshDeletePreview(force) {
+  if (!delTarget) return;
+  try {
+    const d = await api('api/plan', {
+      method: 'POST',
+      body: JSON.stringify({ op: 'delete', rule: delTarget, force: !!force }),
+    });
+    const cmds = (d.commands || []).map(c => `<li>${esc(c)}</li>`).join('');
+    const warns = (d.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('');
+    if (d.error) {
+      // 被 SSH 保护拦住时，给出「我确实知道」的开关
+      $('#del-preview').innerHTML = `<span class="bad">${esc(d.error)}</span>${warns}`;
+      if (d.blocked) $('#del-force-wrap').hidden = false;
+      return;
+    }
+    $('#del-preview').innerHTML = (cmds ? `将执行：<ul class="cmds">${cmds}</ul>` : '没有命令要执行') + warns;
+  } catch (e) {
+    $('#del-preview').innerHTML = `<span class="bad">预览失败：${esc(e.message)}</span>`;
+  }
+}
+
+$('#del-force').addEventListener('change', () => refreshDeletePreview($('#del-force').checked));
+$('#del-cancel').addEventListener('click', () => { $('#del-mask').classList.remove('show'); delTarget = null; });
+$('#del-ok').addEventListener('click', async () => {
+  if (!delTarget) return;
+  const target = delTarget;
+  const btn = $('#del-ok');
+  btn.disabled = true;
+  try {
+    await applyChange('delete', target, $('#del-force').checked);
+    lastDeleted = target;
+    $('#del-mask').classList.remove('show');
+    delTarget = null;
+    toast('已删除，30 秒内可随时回滚');
+  } catch (e) {
+    toast(e.message, true);
+    await refreshDeletePreview($('#del-force').checked);
+  } finally { btn.disabled = false; }
+});
+
+/* ---------- 默认策略 ---------- */
+$('#btn-policy').addEventListener('click', () => {
+  const ssh = (status && status.ssh_ports) || [];
+  $('#p-in').value = (status && status.default_in) || 'accept';
+  $('#p-out').value = (status && status.default_out) || 'accept';
+  $('#p-ssh').value = ssh.length ? ssh[0] : '';
+  $('#p-confirm').checked = false;
+  $('#policy-preview').innerHTML = '读取将执行的命令…';
+  $('#policy-mask').classList.add('show');
+  previewPolicy();
+});
+
+$('#policy-cancel').addEventListener('click', () => $('#policy-mask').classList.remove('show'));
+
+// 默认策略的实时命令预览：只调只读端点，点「应用」之前不会碰系统。
+async function previewPolicy() {
+  const box = $('#policy-preview');
+  try {
+    const d = await api('api/policy-plan', {
+      method: 'POST',
+      body: JSON.stringify({ in: $('#p-in').value, out: $('#p-out').value, backend: backendName }),
+    });
+    if (!d.supported) { box.innerHTML = esc(d.reason || '当前不可用'); return; }
+    if (d.error) { box.innerHTML = `<span class="bad">${esc(d.error)}</span>`; return; }
+    const cmds = (d.commands || []).map(c => `<li>${esc(c)}</li>`).join('');
+    const warns = (d.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('');
+    box.innerHTML = `改完之后：<b>${esc(d.human || '')}</b>` +
+      (cmds ? `<div style="margin-top:6px">将执行：</div><ul class="cmds">${cmds}</ul>`
+            : '<div class="warn">没有任何命令要执行（当前已经是这个策略）</div>') + warns;
+  } catch (e) {
+    box.innerHTML = `<span class="bad">预览失败：${esc(e.message)}</span>`;
+  }
+}
+
+['#p-in', '#p-out'].forEach(sel => $(sel).addEventListener('change', previewPolicy));
+
+$('#policy-ok').addEventListener('click', async () => {
+  if (!$('#p-confirm').checked) { toast('请先勾上「我确认要改默认策略」', true); return; }
+  const body = {
+    in: $('#p-in').value,
+    out: $('#p-out').value,
+    confirm: 'yes',
+    ssh_port: $('#p-ssh').value.trim(),
+    backend: backendName,
+  };
+  const box = $('#policy-preview');
+  const btn = $('#policy-ok');
+  btn.disabled = true;
+  try {
+    // 应用后由倒计时条回显真正下发的命令（和预览用的是同一份 Plan* 结果）。
+    const d = await api('api/default-policy', { method: 'PUT', body: JSON.stringify(body) });
+    $('#policy-mask').classList.remove('show');
+    startCountdown(d);
+    box.innerHTML = '';
+    toast('默认策略已应用，30 秒内可随时回滚');
+    await load();
+  } catch (e) {
+    box.innerHTML = `<span class="bad">${esc(e.message)}</span>`;
+    toast(e.message, true);
+  } finally { btn.disabled = false; }
+});
+
+/* ---------- 持久化 / 刷新 ---------- */
+$('#btn-persist').addEventListener('click', async () => {
+  const btn = $('#btn-persist');
+  btn.disabled = true;
+  try {
+    const d = await api('api/persist', { method: 'POST' });
+    toast((d.commands || []).length ? '已写入持久化配置' : (d.message || '已经持久化了'));
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; }
+});
+
+$('#btn-refresh').addEventListener('click', () => { load(); toast('已刷新'); });
+
+/* ---------- 绑定 ---------- */
+['#f-action', '#f-proto', '#f-port', '#f-source'].forEach(sel => {
+  $(sel).addEventListener('input', schedulePreview);
+  $(sel).addEventListener('change', schedulePreview);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    $('#del-mask').classList.remove('show');
+    $('#policy-mask').classList.remove('show');
+    delTarget = null;
+  }
+});
+['#del-mask', '#policy-mask'].forEach(sel => {
+  $(sel).addEventListener('click', (e) => {
+    if (e.target.id === sel.slice(1)) { e.currentTarget.classList.remove('show'); }
+  });
+});
+
+load();
+previewAdd();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# 防火墙插件：管理 ufw / nftables / iptables / firewalld 的放行与拒绝规则
+name: firewall
+title: 防火墙
+version: 0.1.0
+author: IotaPanel 官方
+description: 探测系统里的防火墙后端，管理端口放行/拒绝与来源限制；危险操作先预览、应用后 30 秒自动回滚
+language: go
+command: bin/firewall
+bind: 127.0.0.1
+keepalive: false
+menus:
+  - title: 防火墙
+    icon: 🛡
+    path: /
+    section: system

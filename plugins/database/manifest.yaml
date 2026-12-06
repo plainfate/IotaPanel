@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# 数据库插件：MySQL / MariaDB 的安装启停、连接管理、查询与备份
+name: database
+title: 数据库
+version: 0.1.0
+author: IotaPanel 官方
+description: 管理 MySQL / MariaDB：安装启停、加密保存连接、默认只读查询、写模式确认、备份与恢复
+language: go
+command: bin/database
+bind: 127.0.0.1
+keepalive: false
+menus:
+  - title: 数据库
+    icon: 🗄️
+    path: /
+    section: system

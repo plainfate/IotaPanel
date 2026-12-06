@@ -68,9 +68,12 @@ done
 # 判定依据是「这个插件在该平台能不能编译、编出来有没有意义」：
 #   - terminal 依赖伪终端（creack/pty），Windows 没有 PTY，装进去只会得到一张「请改用 SSH」的页面
 #   - file-manager / resource-monitor / https-front / mcp-agent 三平台均可编译，且各自做了平台分支
+#   - firewall / database / docker 是 M3 的 Linux 专用插件：三者都能三平台编译，
+#     但它们管的是 iptables/nft、mysql 客户端、docker CLI——Windows/macOS 上装了也只能显示
+#     「当前平台不支持」，所以只进 linux 行（docs/M3-design.md §1.1 的约定）。
 plugin_list() {
   case "$1" in
-    linux-*)   echo "file-manager resource-monitor hello terminal https-front mcp-agent cron" ;;
+    linux-*)   echo "file-manager resource-monitor hello terminal https-front mcp-agent cron firewall database docker" ;;
     darwin-*)  echo "file-manager resource-monitor hello terminal https-front mcp-agent cron" ;;
     windows-*) echo "file-manager resource-monitor hello https-front mcp-agent cron" ;;
     *)         echo "file-manager resource-monitor hello" ;;
@@ -135,7 +138,9 @@ echo ""
 HOST_OS="$(go env GOOS)"
 HOST_ARCH="$(go env GOARCH)"
 echo "==> 恢复本机平台 ($HOST_OS/$HOST_ARCH) 的 bin/panel …"
-GOOS="$HOST_OS" GOARCH="$HOST_ARCH" PLUGINS="file-manager resource-monitor hello terminal https-front mcp-agent cron" ./build.sh > /tmp/mp-build-native.log 2>&1 || {
+# 本机重建用全量列表（与 build.sh 的默认值一致），否则在 Linux 上打完包后，
+# bin/panel 反而比 dist/ 里的发布版少了 firewall/database/docker 三个插件。
+GOOS="$HOST_OS" GOARCH="$HOST_ARCH" PLUGINS="file-manager resource-monitor hello terminal https-front mcp-agent cron firewall database docker" ./build.sh > /tmp/mp-build-native.log 2>&1 || {
   echo "    警告: 本机平台构建失败，日志见 /tmp/mp-build-native.log" >&2
   tail -5 /tmp/mp-build-native.log >&2 || true
 }

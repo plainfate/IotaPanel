@@ -17,6 +17,34 @@
   原先用深色兜底导致整页发黑）。
 - 已在 174（arm64 + 真实 crontab）实测：新增 / 列表 / 停用 / 删除 / 立即运行、审计与备份全部正常，测试后 crontab 已还原。
 
+### M3 三个系统类插件：`firewall` / `database` / `docker`
+
+- 新增 `plugins/firewall`（防火墙）：自动探测 `ufw` / `nft` / `iptables` / `firewalld` 并只操作其中一套，
+  用自己的独立表（`inet iotapanel`）或独立链（`IOTAPANEL` / `IOTAPANEL_OUT`），**从不 flush 别人的规则**。
+  危险操作走「预演 → 应用 → 30 秒内不确认就自动回滚」；删掉正在放行 SSH 端口的规则必须显式确认；
+  持久化只交给系统自己的工具（`netfilter-persistent` 等），面板不替你改写 `/etc` 下的规则文件。
+- 新增 `plugins/database`（数据库，MySQL/MariaDB）：连接管理（密码用与 mcp-agent 同源的 AES-GCM 加密落盘，
+  读不到 `JWT_SECRET` 就拒绝保存而不是退回明文）、库/表浏览、查询（默认只读；写模式要显式切换，
+  DELETE/DROP 这类破坏性语句还要输入目标库名）、备份与恢复（恢复前自动先备份一份现网数据）。
+- 新增 `plugins/docker`（Docker 管理器）：容器 / 镜像 / 卷 / 网络 / compose 项目的查看与启停，
+  删除容器必须手打容器名，**不提供一键 `system prune`**；长任务（拉镜像、compose up/down）后台执行并可查进度。
+- 真机验证（174，arm64）：
+  - `docker`：拉 `hello-world`、建临时容器、启动/看日志/按名字删除；对正在跑的业务容器发删除请求被正确拦住。
+  - `firewall`：在 nft 后端新增放行规则 → 确认保持 → 手动回滚 → 超时自动回滚，系统原有规则与 SSH 连接全程未受影响。
+  - `database`：连真实 MariaDB 10.11，跑通连接测试 / 库表浏览 / 只读查询 / 只读模式拦截 / 写模式库名确认 / 备份 / 恢复。
+- 真机暴露并修掉的四处问题（本地单测都没覆盖到）：
+  - `firewall` iptables 后端：机器上同时挂着 `iptables-legacy` 与 nft 时，`iptables -S <链>` 对**不存在的链**
+    回的是 `incompatible` 而不是 `No chain/...`，旧实现当成致命错误，一条链就让整个插件（连只读列表）都用不了。
+  - `firewall` nft 后端：`nft -a` 的链声明行是 `chain input { # handle 1`，旧解析把这整串当链名，
+    导致删除命令拼成 `nft delete rule ... 'input { # handle 1' handle 3`，删规则 100% 语法错误。
+  - `docker`：硬编码 `docker compose`，在只有 Python 版 `docker-compose` 的老发行版（如 174）上整套 compose 功能不可用；
+    改为启动时探测，两种命令都能用，确认弹窗里也显示真正会执行的那条命令。
+  - `database`：`mysqldump` 被塞了 MySQL 专有的 `--connect-timeout`，MariaDB 的 mysqldump 不认，
+    备份直接失败（`unknown variable 'connect-timeout=5'`）；连接超时改为只加给 `mysql` 客户端。
+- 打包：`build.sh` 与 `package.sh` 的 `PLUGINS` 收入这三个插件，**只进 `linux-*` 行**
+  （三者都能三平台编译，但管的都是 Linux 才有的东西，Windows/macOS 上装了只会显示「当前平台不支持」）。
+- `plugins/*/logs/` 加入 `.gitignore`：插件在 `PANEL_HOME` 没配好时会把审计日志写进自己的包目录，那是运行时产物。
+
 ### 文档
 
 - 新增 `docs/M3-design.md`：0.4.0 四个插件（cron / firewall / database / docker）的详细设计，含 API 表、界面线框、锁死防护与真机验证计划。
