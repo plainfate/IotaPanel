@@ -114,7 +114,7 @@ ship no `install.sh`: extract and run `bin/panel.exe` / `bin/panel`.
 ### 4. Package for several platforms
 
 ```bash
-./package.sh                                     # linux-amd64 linux-arm64 windows-amd64 darwin-amd64
+./package.sh                                     # linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 ./package.sh --targets linux-amd64,linux-arm64   # selected targets only
 ./package.sh --version 0.5.1                    # custom version string
 ```

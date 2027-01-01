@@ -79,8 +79,11 @@ PANEL_HOME=/tmp/mp-dev ./bin/panel
 **第 1 步：下载对应架构的安装包**
 下面以 Linux ARM64 为例。其他平台把文件名换成：
 - Linux x86_64 → `iotapanel-0.5.1-linux-amd64.tar.gz`
-- Windows → `iotapanel-0.5.1-windows-amd64.tar.gz`
-- macOS → `iotapanel-0.5.1-darwin-amd64.tar.gz`
+- Linux ARM64 → `iotapanel-0.5.1-linux-arm64.tar.gz`
+- Windows x86_64 → `iotapanel-0.5.1-windows-amd64.tar.gz`
+- Windows ARM64 → `iotapanel-0.5.1-windows-arm64.tar.gz`
+- macOS x86_64 → `iotapanel-0.5.1-darwin-amd64.tar.gz`
+- macOS ARM64 → `iotapanel-0.5.1-darwin-arm64.tar.gz`
 
 ```bash
 curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-arm64.tar.gz

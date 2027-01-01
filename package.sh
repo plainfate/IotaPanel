@@ -5,7 +5,7 @@
 # IotaPanel 发布打包脚本（多平台）
 #
 # 用法:
-#   ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 darwin-amd64
+#   ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 #   ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
 #   ./package.sh --version 0.3.0              # 自定义版本号
 #
@@ -13,6 +13,8 @@
 #   iotapanel-<版本>-linux-<amd64|arm64>.tar.gz        # 含 install.sh（一键安装）
 #   iotapanel-<版本>-windows-amd64.tar.gz             # 纯二进制 + 说明
 #   iotapanel-<版本>-darwin-amd64.tar.gz              # 纯二进制 + 说明
+#   iotapanel-<版本>-windows-arm64.tar.gz             # 纯二进制 + 说明
+#   iotapanel-<版本>-darwin-arm64.tar.gz              # 纯二进制 + 说明
 #   各平台附带 .sha256 校验文件
 #
 # 说明: 各平台内嵌插件不同（依赖 unix 系统调用的插件不参与 Windows 构建）
@@ -24,7 +26,7 @@ VERSION=""
 TARGETS=""
 
 usage() {
-  echo "用法: ./package.sh [--targets linux-amd64,linux-arm64,windows-amd64,darwin-amd64] [--version 0.3.0]"
+  echo "用法: ./package.sh [--targets linux-amd64,linux-arm64,windows-amd64,windows-arm64,darwin-amd64,darwin-arm64] [--version 0.3.0]"
 }
 
 # 解析命令行参数
@@ -45,7 +47,7 @@ fi
 
 # 默认目标（全部平台；本机架构由 go env 判断，见文件末尾）
 if [ -z "$TARGETS" ]; then
-  TARGETS="linux-amd64,linux-arm64,windows-amd64,darwin-amd64"
+  TARGETS="linux-amd64,linux-arm64,windows-amd64,windows-arm64,darwin-amd64,darwin-arm64"
 fi
 
 export PATH=$PATH:/usr/local/go/bin
