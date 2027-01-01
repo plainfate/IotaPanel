@@ -4,9 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="IotaPanel（微面板）——极简微内核 + 进程级隔离 + 按需冷启动的 Linux 服务器应用框架。Apache-2.0 开源，单一二进制，插件可用任意语言编写。">
-<meta name="theme-color" content="#fafafa">
+<meta name="description" content="IotaPanel（微面板）——极简微内核 + 进程级隔离 + 按需冷启动的 Linux 服务器应用框架。Apache-2.0 开源，单一二进制，10 个官方插件支持中英文，插件可用任意语言编写。">
+<meta name="author" content="plainfate">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://panel.plainfate.top/">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23111111'/><text x='32' y='44' text-anchor='middle' font-size='34' font-family='Georgia,serif' fill='%23ffffff'>ι</text></svg>">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="IotaPanel">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:title" content="IotaPanel — 极简微内核服务器面板">
+<meta property="og:description" content="极简微内核 + 进程级隔离 + 按需冷启动的服务器应用框架。10 个官方插件、中英文、黑白简约主题、官方插件中心。">
+<meta property="og:url" content="https://panel.plainfate.top/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="IotaPanel — 极简微内核服务器面板">
+<meta name="twitter:description" content="极简微内核 + 进程级隔离 + 按需冷启动的服务器应用框架。">
 <title>IotaPanel · 极简微内核服务器面板</title>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "IotaPanel",
+  "alternateName": "微面板",
+  "operatingSystem": "Linux, macOS, Windows",
+  "applicationCategory": "DeveloperApplication",
+  "softwareVersion": "0.5.1",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "url": "https://panel.plainfate.top/",
+  "downloadUrl": "https://github.com/plainfate/IotaPanel/releases",
+  "description": "极简微内核 + 进程级隔离 + 按需冷启动的服务器应用框架，单一二进制，插件可用任意语言编写。",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "plainfate", "url": "https://github.com/plainfate" }
+}
+</script>
 <style>
 /* ============================================================
    IotaPanel promo — 黑白简约
@@ -363,6 +394,7 @@ td.ours { font-weight: 600; color: var(--ink); background: color-mix(in srgb, va
   border: 1px solid var(--line); border-radius: var(--radius);
   overflow: hidden; background: var(--code-bg);
   box-shadow: var(--shadow-sm);
+  min-width: 0;
 }
 .codeblock + .codeblock { margin-top: 14px; }
 .codeblock-head {
@@ -384,7 +416,8 @@ td.ours { font-weight: 600; color: var(--ink); background: color-mix(in srgb, va
 }
 .codeblock .cm { color: var(--code-muted); }
 .codeblock .kw { color: #ffffff; font-weight: 650; }
-.install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+.install-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.install-grid > * { min-width: 0; }
 .install-side h3 { font-size: 18px; font-weight: 620; margin-bottom: 12px; }
 .install-side ol { counter-reset: step; display: grid; gap: 16px; }
 .install-side li { counter-increment: step; position: relative; padding-left: 34px; font-size: 14px; color: var(--muted); }
@@ -466,6 +499,8 @@ td.ours { font-weight: 600; color: var(--ink); background: color-mix(in srgb, va
 .footer-links { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; font-size: 13px; }
 .footer-links a { color: var(--muted); }
 .footer-links a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.footer-cta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; font-size: 13px; color: var(--muted); }
+.footer-cta .btn { flex: none; }
 .footer-bar {
   margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line);
   display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -495,7 +530,7 @@ td.ours { font-weight: 600; color: var(--ink); background: color-mix(in srgb, va
   .metrics { grid-template-columns: repeat(2, 1fr); }
   .metric:nth-child(2) { border-right: 0; }
   .metric:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
-  .install-grid { grid-template-columns: 1fr; }
+  .install-grid { grid-template-columns: minmax(0, 1fr); }
   .nav-links {
     display: none; position: absolute; left: 0; right: 0; top: var(--nav-h);
     flex-direction: column; align-items: stretch; gap: 0;
@@ -602,6 +637,10 @@ td.ours { font-weight: 600; color: var(--ink); background: color-mix(in srgb, va
           <a class="btn" href="https://github.com/plainfate/IotaPanel" target="_blank" rel="noopener noreferrer">
             查看 GitHub
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5m0-5-9 9"/><path d="M19 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h4"/></svg>
+          </a>
+          <a class="btn" href="https://github.com/plainfate/IotaPanel/releases/tag/v0.5.1" target="_blank" rel="noopener noreferrer">
+            下载 v0.5.1
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4-4m-4 4-4-4"/><path d="M5 20h14"/></svg>
           </a>
         </div>
         <p class="hero-note">支持 Linux / macOS / Windows；部分系统类插件仅在 Linux 有意义。</p>
@@ -834,12 +873,12 @@ PANEL_HOME=/tmp/mp-dev LISTEN_ADDR=127.0.0.1:8787 ./bin/panel</code></pre>
             <div class="codeblock-head"><span>3 · 从 Release 一行安装（按架构二选一）</span><button class="copy-btn" type="button" data-copy="install-url">复制</button></div>
             <pre id="code-install-url"><code><span class="cm"># 先获取 install.sh：curl -fLO https://raw.githubusercontent.com/plainfate/IotaPanel/main/install.sh</span>
 <span class="cm"># ARM64（aarch64）</span>
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-arm64.tar.gz
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-arm64.tar.gz
 
 <span class="cm"># x86_64</span>
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-amd64.tar.gz</code></pre>
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-amd64.tar.gz</code></pre>
           </div>
-          <p class="small muted" style="margin-top:12px">示例地址取自 README 中的 v0.5.0 Release 包，0.5.1 安装包发布后请替换为对应版本文件名。也可下载对应架构的 Release 包，解压后 <code>bash install.sh</code>（支持 <code>--port</code>、<code>-d</code>、<code>--no-systemd</code>、<code>--sha256</code>）。Windows / macOS 包不含 install.sh，解压后直接运行 <code>bin\panel.exe</code> 或 <code>bin/panel</code>。</p>
+          <p class="small muted" style="margin-top:12px">以上为 v0.5.1 Release 安装包；Release 同时提供 Linux / macOS / Windows 的 amd64 与 arm64 包。也可下载对应架构的 Release 包，解压后 <code>bash install.sh</code>（支持 <code>--port</code>、<code>-d</code>、<code>--no-systemd</code>、<code>--sha256</code>）。Windows / macOS 包不含 install.sh，解压后直接运行 <code>bin\panel.exe</code> 或 <code>bin/panel</code>。</p>
         </div>
         <div class="install-side reveal">
           <h3>安装后要做的几件事</h3>
@@ -849,7 +888,7 @@ bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/rele
             <li><strong>按需打开插件</strong>：侧边栏点击菜单首次冷启动；在插件详情页开关保活、查看日志或卸载；设置页可调整空闲退出时间（默认 5 分钟）。</li>
           </ol>
           <ul class="steps-list">
-            <li><span class="idx">CLI</span><span><code>panel status / start / stop / restart / log / version / uninstall</code>（Linux / macOS）</span></li>
+            <li><span class="idx">CLI</span><span><code>panel status / start / stop / restart / log / reset-password / version / uninstall</code>（Linux / macOS）</span></li>
             <li><span class="idx">升级</span><span>下载新包重复安装流程：只替换 <code>bin/panel</code>，<code>.env</code> / <code>panel.json</code> / 插件目录不受影响</span></li>
             <li><span class="idx">许可</span><span>Apache-2.0 · Copyright © 2026 plainfate</span></li>
           </ul>
@@ -873,7 +912,7 @@ bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/rele
         <article class="highlight reveal">
           <span class="lbl">Theme 05 · I18n</span>
           <h3>第 5 套「黑白简约」主题 + 浅 / 深模式 + 中英文</h3>
-          <p>纯灰度配色，层次全靠明度、细边框与留白；共享主题 token 与 <code>panel-plugin-i18n.js</code> 覆盖全部 10 个官方插件页，浅 / 深模式与中英文均跟随面板语言、主题设置。</p>
+          <p>纯灰度配色，层次全靠明度、细边框与留白；共享主题 token 与 <code>panel-plugin-i18n.js</code> 覆盖全部 10 个官方插件页，浅 / 深模式与中英文均跟随面板语言、主题设置。manifest 新增 <code>title_en</code> / <code>description_en</code> / <code>menus[].title_en</code>，侧边栏、插件中心、抽屉与初始化向导也会显示英文插件名和描述。</p>
           <div class="swatch-row" aria-hidden="true"><span class="swatch swatch--light"></span><span class="swatch swatch--mid"></span><span class="swatch swatch--dark"></span></div>
         </article>
         <article class="highlight reveal">
@@ -890,7 +929,7 @@ bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/rele
         <article class="highlight reveal">
           <span class="lbl">Plugin Center</span>
           <h3>官方插件中心</h3>
-          <p>在面板内一键安装或更新内嵌官方插件，并显示已安装版本与可更新状态，不必手动替换文件。</p>
+          <p>在面板内一键安装或更新内嵌官方插件，并显示已安装版本与可更新状态；更新时保留保活设置与安装时间，运行中的插件先停后启，不必手动替换文件。</p>
         </article>
         <article class="highlight reveal">
           <span class="lbl">Self Rescue</span>
@@ -900,7 +939,7 @@ bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/rele
         <article class="highlight reveal" style="grid-column:1 / -1">
           <span class="lbl">Hardening</span>
           <h3>多项安全与稳定性修复</h3>
-          <p>包括仅在受信反代模式下采信 <code>X-Forwarded-*</code> 头（防伪造 IP 绕过登录失败锁定）、核心 API 请求体 64 KiB 上限、改密与「下线其他全部会话」连 API 会话一并吊销，防火墙未确认变更快照持久化，以及空闲计时、进程认领与写盘路径的稳定性修补。</p>
+          <p>包括仅在受信反代模式下采信 <code>X-Forwarded-*</code> 头（防伪造 IP 绕过登录失败锁定）、核心 API 请求体 64 KiB 上限、改密与「下线其他全部会话」连 API 会话一并吊销，防火墙未确认变更快照持久化，插件端口预留与在途请求保护，docker compose 探测异步化避免冷启动超时，以及空闲计时、进程认领与写盘路径的稳定性修补。</p>
         </article>
       </div>
       <p class="small muted" style="margin-top:22px">关于页提供 GitHub 仓库地址 <a href="https://github.com/plainfate/IotaPanel" target="_blank" rel="noopener noreferrer" class="mono" style="text-decoration:underline;text-underline-offset:3px">github.com/plainfate/IotaPanel</a>、求 Star 文案与 By PlainFate。</p>
@@ -939,7 +978,7 @@ bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/rele
         <details>
           <summary>忘记管理员密码怎么办？</summary>
           <div class="faq-body">
-            <p>0.5.1 提供 <code>panel reset-password</code> 命令用于忘记密码时自救（安装后 <code>panel</code> 已软链到 <code>/usr/local/bin/panel</code>；未安装用 <code>./bin/panel</code>）。执行前请先确认面板版本，具体参数以该版本的 <code>panel help</code> 输出为准。</p>
+            <p>0.5.1 提供 <code>panel reset-password</code> 命令用于忘记密码时自救（安装后 <code>panel</code> 已软链到 <code>/usr/local/bin/panel</code>；未安装用 <code>./bin/panel</code>）。执行时会短暂停服，生成强随机新密码、写入数据库并吊销全部会话，然后恢复原运行状态；面板原本未运行时不会顺手启动。</p>
             <p>如果是首次初始化时找不到一次性令牌，可从 <code>&lt;安装目录&gt;/etc/.env</code> 的 <code>PANEL_SETUP_TOKEN</code> 读取，或查看启动日志 <code>journalctl -u iotapanel -n 50 | grep setup_token</code>。</p>
           </div>
         </details>
@@ -953,10 +992,15 @@ bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/rele
     <div class="footer-inner">
       <div class="footer-left">
         <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">ι</span><span>IotaPanel<span class="brand-sub">微面板</span></span></a>
-        <p>极简微内核 + 进程级隔离 + 按需冷启动的 Linux 服务器应用框架。Copyright © 2026 <a href="https://github.com/plainfate" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;text-underline-offset:3px">plainfate</a>，以 Apache-2.0 许可证发布。</p>
+        <p>极简微内核 + 进程级隔离 + 按需冷启动的 Linux 服务器应用框架。By PlainFate · Copyright © 2026 <a href="https://github.com/plainfate" target="_blank" rel="noopener noreferrer" style="text-decoration:underline;text-underline-offset:3px">plainfate</a>，以 Apache-2.0 许可证发布。</p>
+        <div class="footer-cta">
+          <span>觉得好用的话给我点一个 star</span>
+          <a class="btn btn--sm btn--primary" href="https://github.com/plainfate/IotaPanel" target="_blank" rel="noopener noreferrer">去 GitHub 点 Star</a>
+        </div>
       </div>
       <nav class="footer-links" aria-label="项目链接">
         <a href="https://github.com/plainfate/IotaPanel" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/plainfate/IotaPanel/releases/tag/v0.5.1" target="_blank" rel="noopener noreferrer">Release v0.5.1</a>
         <a href="https://github.com/plainfate/IotaPanel/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新日志</a>
         <a href="https://github.com/plainfate/IotaPanel/blob/main/DEVELOPMENT.md" target="_blank" rel="noopener noreferrer">开发指南</a>
         <a href="https://iotapanel.plainfate.top/" target="_blank" rel="noopener noreferrer">插件仓库</a>
