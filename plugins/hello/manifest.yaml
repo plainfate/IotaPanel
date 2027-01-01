@@ -5,14 +5,17 @@
 # 插件仍可用任意语言编写：command 指向任何可执行文件/脚本（如 bin/start.sh）。
 name: hello
 title: Hello 演示
-version: 0.2.0
+title_en: "Hello Demo"
+version: 0.2.1
 author: IotaPanel 官方
 description: 极简保活示例（Go，常驻约 7MB）
+description_en: "Minimal keep-alive example (Go, about 7MB resident)"
 language: go
 command: bin/hello        # 入口可以是任意可执行文件/脚本
 bind: 127.0.0.1
 menus:
   - title: Hello
+    title_en: "Hello"
     icon: 👋
     path: /
     section: tools

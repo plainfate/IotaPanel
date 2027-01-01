@@ -34,6 +34,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"os/user"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -184,13 +186,45 @@ var defaultShellEnv = map[string]string{
 	"LANG": "C.UTF-8",
 }
 
+// defaultHome 解析 shell 的默认家目录。
+//
+// 面板以 systemd 服务运行时通常没有 HOME 环境变量，os.UserHomeDir() 会失败。
+// 旧实现此时返回空串，shell 就继承了插件进程的工作目录（plugins/terminal），
+// 于是终端默认落在插件目录而不是 /root。这里按当前系统用户的家目录兜底，
+// 仍找不到时才退回空串（由调用方决定继承当前目录）。
+func defaultHome() string {
+	var candidates []string
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		candidates = append(candidates, h)
+	}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		candidates = append(candidates, u.HomeDir)
+	}
+	if runtime.GOOS != "windows" {
+		// 面板服务以 root 运行的常见情况；user.Current 不可用时仍能落到 /root。
+		candidates = append(candidates, "/root")
+	}
+	for _, h := range candidates {
+		if st, err := os.Stat(h); err == nil && st.IsDir() {
+			return h
+		}
+	}
+	return ""
+}
+
 // buildShellEnv 按白名单构造子进程环境变量（绝不透传 JWT_SECRET 等敏感项）
 func buildShellEnv() []string {
 	env := make([]string, 0, len(allowedShellEnv))
 	seen := make(map[string]bool, len(allowedShellEnv))
 	for _, key := range allowedShellEnv {
 		v, ok := os.LookupEnv(key)
-		if !ok || v == "" {
+		// HOME 缺失时用解析出的家目录兜底，保证 shell 与终端工作目录一致。
+		if key == "HOME" && (!ok || v == "") {
+			v = defaultHome()
+		}
+		// TERM=dumb 等同「没有终端能力」：xterm.js 与部分交互程序在 dumb 下会退化，
+		// 此时按缺失处理，给 xterm-256color 兜底（从 dumb 终端里手动拉起插件也会受益）。
+		if !ok || v == "" || (key == "TERM" && v == "dumb") {
 			v = defaultShellEnv[key] // 兜底：没有则给默认值
 		}
 		if v == "" {

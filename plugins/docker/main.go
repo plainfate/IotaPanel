@@ -959,14 +959,6 @@ func main() {
 		log.Fatalf("[%s] 缺少 PLUGIN_PORT（应由面板注入）", pluginName)
 	}
 	path, _ := exec.LookPath("docker")
-	// 探测一次 compose 形态：老发行版（如 174 上的 Armbian）只有独立可执行文件 docker-compose，
-	// 硬用 `docker compose` 会让整套 compose 功能在那些机器上直接不可用。
-	kind, v1 := detectCompose(path)
-	setComposeCmd(kind, v1)
-	composeHow := "docker compose"
-	if kind == composeV1 {
-		composeHow = v1
-	}
 	srv := &server{
 		run:        execRunner{path: path},
 		composeDir: composeRoot(panelHome()),
@@ -975,8 +967,20 @@ func main() {
 
 	addr := net.JoinHostPort(bind, port)
 	httpSrv := &http.Server{Addr: addr, Handler: srv.routes(), ReadHeaderTimeout: 10 * time.Second}
-	log.Printf("[%s] 就绪: %s（docker: %q，compose: %s，compose 目录: %s，面板目录: %s）",
-		pluginName, addr, path, composeHow, srv.composeDir, panelHome())
+	log.Printf("[%s] 就绪: %s（docker: %q，compose 探测中，compose 目录: %s，面板目录: %s）",
+		pluginName, addr, path, srv.composeDir, panelHome())
+	// compose 形态异步探测：老发行版只有 Python 版 docker-compose，它的 `version`
+	// 启动就要几秒（本机实测约 3.8s），串行放在监听前会拖过面板 6 秒的冷启动就绪窗口，
+	// 导致整个插件被判启动失败。先监听、再探测，探测完成前按 v2 处理。
+	go func() {
+		kind, v1 := detectCompose(path)
+		setComposeCmd(kind, v1)
+		composeHow := "docker compose"
+		if kind == composeV1 {
+			composeHow = v1
+		}
+		log.Printf("[%s] compose 形态已确定: %s", pluginName, composeHow)
+	}()
 	if err := httpSrv.ListenAndServe(); err != nil {
 		log.Fatalf("[%s] 监听失败: %v", pluginName, err)
 	}

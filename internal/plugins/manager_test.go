@@ -172,3 +172,127 @@ func TestSameProcess(t *testing.T) {
 	}
 	t.Fatal("已退出进程不应再被判定为同一进程")
 }
+
+// TestAllocPortSkipsReserved 守住端口预留：启动中的插件端口在登记进 runtimes 之前
+// 也必须被跳过，否则并发冷启动的两个插件会拿到同一个端口。
+func TestAllocPortSkipsReserved(t *testing.T) {
+	m := NewManager(t.TempDir(), time.Minute, 20000, 20100, newMockStore(), testLogger())
+	p1, err := m.allocPortLocked("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.reserved[p1] = "starting-plugin"
+	p2, err := m.allocPortLocked("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2 == p1 {
+		t.Fatalf("allocPortLocked 返回了已预留端口 %d", p1)
+	}
+}
+
+// TestIdleExitSkipsInflight 守住「在途请求期间不空闲退出」。
+func TestIdleExitSkipsInflight(t *testing.T) {
+	m := NewManager(t.TempDir(), 40*time.Millisecond, 20000, 20100, newMockStore(), testLogger())
+	rt := &Runtime{name: "x", port: 20000}
+	rt.lastUse.Store(time.Now().UnixNano())
+	m.runtimes["x"] = rt
+	m.mu.Lock()
+	m.armIdleLocked(rt)
+	m.mu.Unlock()
+
+	m.PinRuntime(rt)
+	time.Sleep(150 * time.Millisecond)
+	m.mu.Lock()
+	_, still := m.runtimes["x"]
+	m.mu.Unlock()
+	if !still {
+		t.Fatal("有在途请求时插件被空闲退出杀掉了")
+	}
+
+	m.UnpinRuntime(rt)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		_, ok := m.runtimes["x"]
+		m.mu.Unlock()
+		if !ok {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("最后一个请求结束后空闲计时器没有重新武装")
+}
+
+// TestSetIdleRearmsAndCancels 守住 SetIdle 对已武装计时器生效：
+// 改小要能提前退出，改成 0 要能取消自动退出。
+func TestSetIdleRearmsAndCancels(t *testing.T) {
+	m := NewManager(t.TempDir(), time.Hour, 20000, 20100, newMockStore(), testLogger())
+	rt := &Runtime{name: "x", port: 20000}
+	rt.lastUse.Store(time.Now().UnixNano())
+	m.runtimes["x"] = rt
+	m.mu.Lock()
+	m.armIdleLocked(rt)
+	m.mu.Unlock()
+
+	m.SetIdle(40 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		_, ok := m.runtimes["x"]
+		m.mu.Unlock()
+		if !ok {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	m.mu.Lock()
+	_, still := m.runtimes["x"]
+	m.mu.Unlock()
+	if still {
+		t.Fatal("SetIdle 调小后计时器未重设，插件没有按时退出")
+	}
+
+	// 改成 0：已武装的计时器必须被取消。窗口取长一点，避免测试机调度延迟
+	// 让计时器在 SetIdle(0) 之前就触发，变成测调度而不是测逻辑。
+	m2 := NewManager(t.TempDir(), 200*time.Millisecond, 20000, 20100, newMockStore(), testLogger())
+	rt2 := &Runtime{name: "y", port: 20001}
+	rt2.lastUse.Store(time.Now().UnixNano())
+	m2.runtimes["y"] = rt2
+	m2.mu.Lock()
+	m2.armIdleLocked(rt2)
+	m2.mu.Unlock()
+	m2.SetIdle(0)
+	time.Sleep(350 * time.Millisecond)
+	m2.mu.Lock()
+	_, still = m2.runtimes["y"]
+	m2.mu.Unlock()
+	if !still {
+		t.Fatal("SetIdle(0) 后插件仍被空闲退出")
+	}
+}
+
+// TestAdoptedProcessDeathDetected 守住「核心重启后认领的保活插件崩溃能被发现」。
+func TestAdoptedProcessDeathDetected(t *testing.T) {
+	cmd := startSleepProcess(t, 30*time.Second)
+	rt := &Runtime{name: "x", pid: cmd.Process.Pid, adopted: true}
+	rt.startTick, _ = procStartTick(rt.pid)
+	m := NewManager(t.TempDir(), time.Minute, 20000, 20100, newMockStore(), testLogger())
+	m.runtimes["x"] = rt
+
+	if st := m.Status("x"); !st.Running {
+		t.Fatal("存活进程应显示运行中")
+	}
+	_ = cmd.Process.Kill()
+	_, _ = cmd.Process.Wait()
+
+	if st := m.Status("x"); st.Running {
+		t.Fatal("已死亡的认领进程仍显示运行中")
+	}
+	m.mu.Lock()
+	_, ok := m.runtimes["x"]
+	m.mu.Unlock()
+	if ok {
+		t.Fatal("死亡的认领进程条目没有被清理")
+	}
+}

@@ -143,9 +143,11 @@ func TestSetupVerifyFlow(t *testing.T) {
 		t.Fatalf("带通行证应接受初始化（202），实际 %d，响应: %s", w.Code, w.Body.String())
 	}
 
-	// 4. 等待后台建号完成
+	// 4. 等待后台建号完成。
+	// PBKDF2 60 万次在 -race 下会慢很多，轮询上限给足（30 秒），避免把慢机器误判成失败。
 	created := false
-	for i := 0; i < 100; i++ {
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
 		if ok, _ := database.HasAdmin(); ok {
 			created = true
 			break

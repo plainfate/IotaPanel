@@ -5,6 +5,9 @@
 > 范围：`cron`（定时任务）、`database`（数据库）、`firewall`（防火墙）、`docker`（Docker 管理器）
 > 平台：**Linux-only**，Windows/macOS 上插件正常加载但页面明确显示「当前平台不支持」并给出替代方案
 
+> 📌 **0.5.1 前端约定更新**：上面「待评审 / 目标版本」为 0.4.0 设计时的历史状态，四个插件已在 0.5.0 落地；
+> 当前主题、双语与 UI 实现以本节 §1.5 及 [CHANGELOG.md](../CHANGELOG.md) 的 `[0.5.1]` 条目为准。
+
 ---
 
 ## 0. 一句话结论
@@ -73,15 +76,49 @@
 
 ### 1.5 前端约定
 
-- 每个插件自带一份 CSS/JS（已定），但**必须**用面板同一套 CSS 变量（`--bg/--panel/--border/--accent/--muted/--ok/--warn/--danger`），保证换主题时颜色一致。
-- **主题必须跟着面板走**：插件页面在 iframe 里，**读不到父页面的 CSS 变量**（iframe 有独立的样式作用域）。
-  正确做法是：把面板 `internal/embed/web/css/app.css` 里的四套色板（sage / ocean / rose / lilac）
-  **整段复制**到插件页，并在脚本开头用 `localStorage.getItem('mp-theme')`（同源可直接读）设置
-  `document.body.dataset.theme`。**禁止**写深色兜底值——面板是暖米色浅色主题，深色兜底会让整页发黑。
-  > 这条是踩坑记：cron 第一版用了 `#0f1115` 兜底，结果在浅色面板里像换了个主题，被用户投诉。
+- 每个插件自带一份 CSS/JS（已定），但**必须**用面板同一套 CSS 变量（颜色 `--bg/--panel/--border/--text/--muted/--accent/--ok/--warn/--danger`，
+  以及字号/间距/圆角 token `--fs-*`/`--space-*`/`--radius*`），保证换主题与深浅模式时颜色、字号、间距、圆角一致。
+- **主题必须跟着面板走（0.5.1 起全部 10 个官方插件页统一遵守）**：插件页面在 iframe 里，读不到父页面的 CSS 变量，
+  但同源可共享核心提供的文件。正确做法是在页面 `<head>` 直接引用共享主题文件，不再各插件复制色板：
+
+  ```html
+  <link rel="stylesheet" href="/css/panel-theme.css">
+  <script src="/js/panel-theme.js"></script>
+  ```
+
+  - `internal/embed/web/css/panel-theme.css` 定义 **5 套主题 × 浅/深两种外观模式**：
+    `sage`（鼠尾草绿）、`ocean`（睡莲蓝）、`rose`（玫瑰园）、`lilac`（丁香紫）、`mono`（黑白简约，纯灰度），
+    属性写在 `<html>` 上：`data-theme` 与 `data-mode=light|dark`。
+  - `internal/embed/web/js/panel-theme.js` 读取 `localStorage` 的 `mp-theme` / `mp-mode`，并监听 `storage` 事件与父页面
+    `postMessage`（`type: 'mp-theme'`），核心设置页切换主题或外观模式后 iframe 即时跟随。
+  - **禁止**在插件页写死配色或深色兜底值（应始终使用共享 token）。
+  > 这条是踩坑记：cron 第一版用了 `#0f1115` 兜底，结果在浅色面板里像换了个主题，被用户投诉；
+  > 0.5.1 的共享 `panel-theme.css/js` 彻底消除了各页色板不一致的问题。
 - 所有 AJAX 用相对路径（`api/...`），与现有插件一致。
+- **中英文双语（0.5.1 起全部 10 个官方插件页统一遵守）**：
+  - 在 `<head>` 定义 `window.PLUGIN_I18N = { 'zh-CN': {...}, 'en': {...} }`，然后引入共享脚本
+    `<script src="/js/panel-plugin-i18n.js"></script>`（对应实现 `internal/embed/web/js/panel-plugin-i18n.js`）。
+  - 静态文本加 `data-i18n` / `data-i18n-ph` / `data-i18n-title` / `data-i18n-aria`；动态文本用
+    `MPI18N.t('key', vars)`，并监听 `document` 的 `mpi18n:change` 事件重绘；字典缺项回退 `zh-CN`。
+  - **语言同步**：语言来自面板设置写入的 `localStorage('mp-lang')`（`zh-CN` / `en`）；父页面
+    `js/app.js` 在切换语言与打开 iframe 时通过同源 `postMessage({ type: 'mp-lang', lang })` 同步，
+    插件脚本同时监听 `storage` 事件，保证同源标签页/iframe 一致。
+  - **边界**：后端返回的动态文案（如 cron 的人话时间、部分错误/警告）仍可能保持中文，字典只覆盖前端文案。
+  - **插件名/菜单名的英文**：manifest 支持 `title_en` / `description_en` / `menus[].title_en`；
+    核心 `/api/plugins` 与 `/api/store` 会返回英文字段，侧边栏、插件中心、抽屉与初始化向导按界面语言选择显示。
+- **共享 UI 脚本**：引入 `<script src="/js/panel-plugin-ui.js"></script>`
+  （`internal/embed/web/js/panel-plugin-ui.js`），提供 `MPUI.toast(msg, kind)` 与
+  `MPUI.copyText(value)`，并让 `[data-copy]`、`code`、`.cmd`、`pre` 支持点击复制 + 中英文 toast 反馈；
+  代码块/命令预览不再出现「看起来像按钮却点了没反应」的控件。加载中/处理中应禁用并提示、失败可重试，
+  同时兼顾移动端触控与窄屏布局。
 - 表格/表单/确认弹窗/倒计时条各自实现，但交互统一：确认弹窗必须显示「将执行什么」，倒计时条必须有「保持生效」主按钮。
-- 视觉基线以 `plugins/cron/web/index.html` 为准（白色卡片 + 暖米底色 + 鼠尾草绿主色 + 圆角 12px + 轻阴影）。
+- UI 基线以共享主题 token 为准（默认 sage 浅色：白色卡片 + 暖米底色 + 鼠尾草绿主色 + 圆角 12px + 轻阴影），
+  并满足移动端响应式与无障碍要求（键盘可达、对话框语义、toast `aria-live`）。
+  > 0.5.1 后续优化把 `--radius-sm` / `--radius` / `--radius-lg` 调到 10 / 14 / 18px，并新增 `--shadow-sm` / `--shadow-lg`；
+  > 具体数值以 `css/panel-theme.css` 为准。
+- **0.5.1 官方插件中心**：面板「插件」页通过 `GET /api/store` 展示内嵌官方插件目录（`installed_version` / `update_available`），
+  一键安装/更新走 `POST /api/store/{name}/install`（保留保活设置与安装时间，运行中先停后启）；
+  `plugins/firewall` 的未确认变更回滚快照持久化，插件重启/崩溃后仍可自动回滚。
 
 ### 1.6 测试约定
 

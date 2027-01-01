@@ -12,11 +12,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>初始化 · IotaPanel</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
 <link rel="stylesheet" href="/css/app.css">
+<script src="/js/panel-theme.js"></script>
 </head>
 <body>
 <div class="auth-wrap">
   <div class="auth-card">
+    <noscript><div class="noscript-note" data-i18n="lgNoScript">请启用 JavaScript 后刷新页面完成初始化。/ Please enable JavaScript to complete setup.</div></noscript>
     <div class="brand-big"><span class="brand-dot">☁</span> IotaPanel</div>
     <div class="auth-sub" data-i18n="spWelcome"></div>
 
@@ -37,15 +40,15 @@
       <div class="step-title" data-i18n="spStep1"></div>
       <div class="field">
         <label for="s-username" data-i18n="lgUsername"></label>
-        <input class="input" id="s-username" autocomplete="off" data-i18n="spUsernamePh" data-i18n-ph>
+        <input class="input" id="s-username" autocomplete="username" data-i18n="spUsernamePh" data-i18n-ph>
       </div>
       <div class="field">
         <label for="s-password" data-i18n="lgPassword"></label>
-        <input class="input" type="password" id="s-password" data-i18n="spPasswordPh" data-i18n-ph>
+        <input class="input" type="password" id="s-password" autocomplete="new-password" data-i18n="spPasswordPh" data-i18n-ph>
       </div>
       <div class="field">
         <label for="s-password2" data-i18n="spConfirmPw"></label>
-        <input class="input" type="password" id="s-password2">
+        <input class="input" type="password" id="s-password2" autocomplete="new-password">
       </div>
       <div class="error-text" id="setup-error"></div>
       <button class="btn btn-primary" style="width:100%;justify-content:center" id="btn-next" data-i18n="spNext"></button>
@@ -68,6 +71,11 @@
       <div class="step-title" data-i18n="spStep3"></div>
       <div class="progress-track"><div class="progress-bar" id="progress-bar"></div></div>
       <div class="progress-text" id="progress-text" data-i18n="spPreparing"></div>
+      <div id="setup-fail-box" class="hidden" style="margin-top:16px">
+        <div class="error-text" id="setup-fail-detail" style="margin-bottom:8px"></div>
+        <p style="font-size:14px;line-height:1.6;margin-bottom:14px" data-i18n="spErrSetupHint"></p>
+        <a class="btn btn-primary" href="/login" data-i18n="spGoLogin"></a>
+      </div>
     </div>
   </div>
 </div>
@@ -76,6 +84,9 @@
 <script>
 /* ---------- 工具函数 ---------- */
 const $ = (id) => document.getElementById(id);
+
+// 按当前界面语言选择插件中文/英文标题与描述
+const pickLang = (zh, en) => (document.documentElement.lang === 'en' && en) ? en : zh;
 
 // HTML 转义：所有来自插件元信息/商城的动态文本必须先经过 esc() 再进 innerHTML
 function esc(s) {
@@ -87,6 +98,17 @@ function esc(s) {
 function show(id) {
   ['step-token', 'step-admin', 'step-plugins', 'step-progress'].forEach(x => $(x).classList.add('hidden'));
   $(id).classList.remove('hidden');
+}
+
+/* 初始化失败恢复提示：管理员可能已创建成功，引导去登录页而不是卡死在进度页 */
+let setupFailed = false;
+function showSetupFailure(detail) {
+  setupFailed = true;
+  show('step-progress');
+  $('progress-text').textContent = '❌ ' + t('spErrSetup');
+  $('setup-fail-detail').textContent = detail ? String(detail) : '';
+  $('setup-fail-box').classList.remove('hidden');
+  applyStaticI18n();
 }
 
 /* ---------- Step 0：校验初始化令牌，换取向导通行证 ---------- */
@@ -103,13 +125,13 @@ $('btn-token').addEventListener('click', async () => {
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) {
-      $('setup-error0').textContent = d.error || ('验证失败: HTTP ' + res.status);
+      $('setup-error0').textContent = d.error || (t('spVerifyFail') + ': HTTP ' + res.status);
       return;
     }
     show('step-admin');
     $('s-username').focus();
   } catch (e) {
-    $('setup-error0').textContent = '网络错误: ' + e.message;
+    $('setup-error0').textContent = t('spErrNetwork') + ': ' + e.message;
   } finally {
     $('btn-token').disabled = false;
   }
@@ -136,8 +158,8 @@ $('btn-next').addEventListener('click', async () => {
       div.innerHTML = `
         <input type="checkbox" value="${esc(item.name)}" checked>
         <div>
-          <div class="ci-title">${esc(item.title)} <span class="badge">v${esc(item.version)}</span></div>
-          <div class="ci-desc">${esc(item.description || '')} · ${esc(item.language || '')}</div>
+          <div class="ci-title">${esc(pickLang(item.title, item.title_en))} <span class="badge">v${esc(item.version)}</span></div>
+          <div class="ci-desc">${esc(pickLang(item.description, item.description_en) || '')} · ${esc(item.language || '')}</div>
         </div>`;
       list.appendChild(div);
     });
@@ -163,17 +185,24 @@ async function submitSetup(plugins) {
     password: $('s-password').value,
     plugins,
   };
-  const res = await fetch('/api/setup/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const d = await res.json().catch(() => ({}));
-    alert(t('spErrSetup') + ': ' + (d.error || res.status));
-    show('step-admin');
+  let res;
+  try {
+    res = await fetch('/api/setup/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    showSetupFailure(t('spErrNetwork') + ': ' + e.message);
     return;
   }
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    showSetupFailure(d.error || ('HTTP ' + res.status));
+    return;
+  }
+  setupFailed = false;
+  $('setup-fail-box').classList.add('hidden');
   pollProgress(); // 启动进度轮询
 }
 
@@ -184,6 +213,7 @@ async function submitSetup(plugins) {
       /api/setup/progress（只回 complete/failed），否则进度条会永远停在「正在安装…」。 */
 function pollProgress() {
   const timer = setInterval(async () => {
+    if (setupFailed) { clearInterval(timer); return; }
     try {
       const res = await fetch('/api/setup/status');
       if (res.ok) {
@@ -197,7 +227,7 @@ function pollProgress() {
           setTimeout(() => location.href = '/login', 800);
         } else if (d.error) {
           clearInterval(timer);
-          $('progress-text').textContent = '❌ ' + d.error;
+          showSetupFailure(d.error);
         }
         return;
       }
@@ -212,7 +242,7 @@ function pollProgress() {
         setTimeout(() => location.href = '/login', 800);
       } else if (p.failed) {
         clearInterval(timer);
-        $('progress-text').textContent = '❌ ' + t('spErrSetup') + '（详见面板日志）';
+        showSetupFailure(t('spLogHint'));
       }
     } catch { /* 继续轮询 */ }
   }, 300);

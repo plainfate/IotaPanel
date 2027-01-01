@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright (C) 2026 plainfate <https://github.com/plainfate> */
+/* ============================================================
+   IotaPanel 共享主题 token
+   核心面板与全部插件页面共用这一份配色与基础尺度，避免每个页面各写一套色板。
+   属性写在 <html> 上（由 /js/panel-theme.js 维护）：
+     data-theme = sage | ocean | rose | lilac | mono
+     data-mode  = light | dark
+   ============================================================ */
+
+:root {
+  /* 字体与尺度（统一对齐用） */
+  --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 19px;
+  --line: 1.6;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 10px;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --transition: .15s ease;
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, .06);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, .14);
+
+  /* 默认：sage 浅色 */
+  --bg: #f6f4ef;
+  --bg-2: #efece3;
+  --panel: #ffffff;
+  --panel-2: #f1f2ec;
+  --border: #e3ddd0;
+  --text: #3d3a33;
+  --muted: #8b8678;
+  --accent: #7d9b76;
+  --accent-hi: #5e7f58;
+  --accent-soft: rgba(125, 155, 118, .13);
+  --on-accent: #ffffff;
+  --ok: #7fa05e;
+  --ok-soft: rgba(127, 160, 94, .13);
+  --warn: #d9a441;
+  --warn-soft: rgba(217, 164, 65, .14);
+  --danger: #c2715f;
+  --danger-soft: rgba(194, 113, 95, .12);
+  --shadow: 0 6px 24px rgba(92, 82, 60, .09);
+}
+
+/* ---------- 浅色主题 ---------- */
+:root[data-theme="sage"] {
+  --bg: #f6f4ef;
+  --bg-2: #efece3;
+  --panel: #ffffff;
+  --panel-2: #f1f2ec;
+  --border: #e3ddd0;
+  --text: #3d3a33;
+  --muted: #8b8678;
+  --accent: #7d9b76;
+  --accent-hi: #5e7f58;
+  --accent-soft: rgba(125, 155, 118, .13);
+  --on-accent: #ffffff;
+  --ok: #7fa05e;
+  --ok-soft: rgba(127, 160, 94, .13);
+  --warn: #d9a441;
+  --warn-soft: rgba(217, 164, 65, .14);
+  --danger: #c2715f;
+  --danger-soft: rgba(194, 113, 95, .12);
+  --shadow: 0 6px 24px rgba(92, 82, 60, .09);
+}
+:root[data-theme="ocean"] {
+  --bg: #f2f5f7;
+  --bg-2: #e9eef2;
+  --panel: #ffffff;
+  --panel-2: #eef3f6;
+  --border: #dde4e9;
+  --text: #33393f;
+  --muted: #7e8a94;
+  --accent: #7d9db5;
+  --accent-hi: #5b7f99;
+  --accent-soft: rgba(125, 157, 181, .13);
+  --on-accent: #ffffff;
+  --ok: #6f9a8e;
+  --ok-soft: rgba(111, 154, 142, .13);
+  --warn: #cfa94b;
+  --warn-soft: rgba(207, 169, 75, .14);
+  --danger: #b9796b;
+  --danger-soft: rgba(185, 121, 107, .12);
+  --shadow: 0 6px 24px rgba(60, 74, 88, .09);
+}
+:root[data-theme="rose"] {
+  --bg: #faf5f2;
+  --bg-2: #f4ebe6;
+  --panel: #ffffff;
+  --panel-2: #f8f0ec;
+  --border: #e8dcd5;
+  --text: #443a36;
+  --muted: #9a847c;
+  --accent: #b5737a;
+  --accent-hi: #94555c;
+  --accent-soft: rgba(181, 115, 122, .13);
+  --on-accent: #ffffff;
+  --ok: #8fa06b;
+  --ok-soft: rgba(143, 160, 107, .13);
+  --warn: #d9a441;
+  --warn-soft: rgba(217, 164, 65, .14);
+  --danger: #c46a5a;
+  --danger-soft: rgba(196, 106, 90, .12);
+  --shadow: 0 6px 24px rgba(110, 70, 60, .09);
+}
+:root[data-theme="lilac"] {
+  --bg: #f6f4f9;
+  --bg-2: #eeebf3;
+  --panel: #ffffff;
+  --panel-2: #f3f0f8;
+  --border: #e3deec;
+  --text: #3b3745;
+  --muted: #8b839a;
+  --accent: #8d7ba8;
+  --accent-hi: #6d5c8c;
+  --accent-soft: rgba(141, 123, 168, .13);
+  --on-accent: #ffffff;
+  --ok: #7a9b7a;
+  --ok-soft: rgba(122, 155, 122, .13);
+  --warn: #d5a24e;
+  --warn-soft: rgba(213, 162, 78, .14);
+  --danger: #bd7a70;
+  --danger-soft: rgba(189, 122, 112, .12);
+  --shadow: 0 6px 24px rgba(70, 60, 92, .09);
+}
+/* 黑白简约：纯灰度，无彩色；层次全靠明度与细边框 */
+:root[data-theme="mono"] {
+  --bg: #fafafa;
+  --bg-2: #f0f0f0;
+  --panel: #ffffff;
+  --panel-2: #f2f2f2;
+  --border: #dcdcdc;
+  --text: #111111;
+  --muted: #6b6b6b;
+  --accent: #111111;
+  --accent-hi: #000000;
+  --accent-soft: rgba(0, 0, 0, .06);
+  --on-accent: #ffffff;
+  --ok: #2f2f2f;
+  --ok-soft: rgba(0, 0, 0, .06);
+  --warn: #4d4d4d;
+  --warn-soft: rgba(0, 0, 0, .06);
+  --danger: #111111;
+  --danger-soft: rgba(0, 0, 0, .08);
+  --shadow: 0 6px 24px rgba(0, 0, 0, .08);
+}
+
+/* ---------- 深色主题 ---------- */
+:root[data-mode="dark"] {
+  color-scheme: dark;
+}
+:root[data-theme="sage"][data-mode="dark"] {
+  --bg: #141613;
+  --bg-2: #1a1d18;
+  --panel: #1e211c;
+  --panel-2: #262a24;
+  --border: #343a31;
+  --text: #e7e6df;
+  --muted: #9aa094;
+  --accent: #93b48c;
+  --accent-hi: #b4c9ad;
+  --accent-soft: rgba(147, 180, 140, .16);
+  --on-accent: #10150d;
+  --ok: #93b48c;
+  --ok-soft: rgba(147, 180, 140, .16);
+  --warn: #d9a441;
+  --warn-soft: rgba(217, 164, 65, .16);
+  --danger: #d08a7a;
+  --danger-soft: rgba(208, 138, 122, .16);
+  --shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+:root[data-theme="ocean"][data-mode="dark"] {
+  --bg: #10151a;
+  --bg-2: #151c22;
+  --panel: #182028;
+  --panel-2: #1f2933;
+  --border: #2c3844;
+  --text: #e2e8ee;
+  --muted: #93a1ae;
+  --accent: #8fb2cc;
+  --accent-hi: #b0cbe0;
+  --accent-soft: rgba(143, 178, 204, .16);
+  --on-accent: #0d1419;
+  --ok: #86b3a6;
+  --ok-soft: rgba(134, 179, 166, .16);
+  --warn: #d9b25c;
+  --warn-soft: rgba(217, 178, 92, .16);
+  --danger: #d08a7a;
+  --danger-soft: rgba(208, 138, 122, .16);
+  --shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+:root[data-theme="rose"][data-mode="dark"] {
+  --bg: #191314;
+  --bg-2: #201819;
+  --panel: #241c1d;
+  --panel-2: #2c2223;
+  --border: #3b2e30;
+  --text: #eee3e1;
+  --muted: #ad9691;
+  --accent: #cc8d94;
+  --accent-hi: #e0abb1;
+  --accent-soft: rgba(204, 141, 148, .16);
+  --on-accent: #1c1012;
+  --ok: #9db38a;
+  --ok-soft: rgba(157, 179, 138, .16);
+  --warn: #d9a441;
+  --warn-soft: rgba(217, 164, 65, .16);
+  --danger: #d98b7a;
+  --danger-soft: rgba(217, 139, 122, .16);
+  --shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+:root[data-theme="lilac"][data-mode="dark"] {
+  --bg: #15131c;
+  --bg-2: #1b1824;
+  --panel: #201c2a;
+  --panel-2: #272232;
+  --border: #352f45;
+  --text: #e8e4f0;
+  --muted: #a39bb3;
+  --accent: #a99ac6;
+  --accent-hi: #c3b7dc;
+  --accent-soft: rgba(169, 154, 198, .16);
+  --on-accent: #120f1a;
+  --ok: #93b08e;
+  --ok-soft: rgba(147, 176, 142, .16);
+  --warn: #d9b25c;
+  --warn-soft: rgba(217, 178, 92, .16);
+  --danger: #d08a8a;
+  --danger-soft: rgba(208, 138, 138, .16);
+  --shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+:root[data-theme="mono"][data-mode="dark"] {
+  --bg: #0d0d0d;
+  --bg-2: #151515;
+  --panel: #1a1a1a;
+  --panel-2: #222222;
+  --border: #333333;
+  --text: #f2f2f2;
+  --muted: #a0a0a0;
+  --accent: #f2f2f2;
+  --accent-hi: #ffffff;
+  --accent-soft: rgba(255, 255, 255, .08);
+  --on-accent: #111111;
+  --ok: #cfcfcf;
+  --ok-soft: rgba(255, 255, 255, .07);
+  --warn: #bdbdbd;
+  --warn-soft: rgba(255, 255, 255, .07);
+  --danger: #f2f2f2;
+  --danger-soft: rgba(255, 255, 255, .10);
+  --shadow: 0 6px 24px rgba(0, 0, 0, .55);
+}

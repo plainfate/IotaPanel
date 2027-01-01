@@ -107,7 +107,11 @@ type Runtime struct {
 	startedAt time.Time
 	adopted   bool // 核心启动时认领的残留进程
 	lastUse   atomic.Int64
-	timer     *time.Timer
+	// inflight 是当前正在使用该插件的请求数（网关转发期间 Pin，返回时 Unpin）。
+	// 长连接（WebSocket / SSE / 大文件 / 长任务）没有新请求进来，只看 lastUse
+	// 会在空闲时间到达时被误杀，因此空闲退出必须同时检查这个计数。
+	inflight atomic.Int64
+	timer    *time.Timer
 
 	// ready 在「插件可服务」或「启动失败」时关闭，供并发冷启动的后来者等待，
 	// 避免它们拿到一个端口尚未监听的实例（表现为随机 502）。
@@ -134,8 +138,13 @@ type Manager struct {
 	mu     sync.Mutex
 	// runtimes 只保存「已就绪」的插件；启动中的调用记在 starting 里，
 	// 保证冷启动期间的磁盘/exec/等端口都不必占着全局锁（否则一个慢插件会卡住全站）。
-	runtimes    map[string]*Runtime
-	starting    map[string]*startCall
+	runtimes map[string]*Runtime
+	starting map[string]*startCall
+	// reserved 是「正在启动、尚未登记到 runtimes」的端口预留表（端口 -> 插件名）。
+	// 并发冷启动时若不做预留，两个插件可能同时拿到同一个空闲端口，后启动的
+	// 进程 bind 失败，而 waitPort 只看到端口在监听，会把先启动插件的端口误判成
+	// 自己的就绪，请求就串到了别的插件上。
+	reserved    map[int]string
 	portMapPath string
 	// idle 用原子量保存：设置页可在任意请求线程里改，而 Touch/armIdle 在别的线程读。
 	idle atomic.Int64 // 纳秒；0 表示不自动退出
@@ -157,6 +166,7 @@ func NewManager(home string, idle time.Duration, portLo, portHi int, store Store
 		log:         logger,
 		runtimes:    map[string]*Runtime{},
 		starting:    map[string]*startCall{},
+		reserved:    map[int]string{},
 		portMapPath: filepath.Join(home, "etc", "port-map.json"),
 	}
 	m.idle.Store(int64(idle))
@@ -166,6 +176,15 @@ func NewManager(home string, idle time.Duration, portLo, portHi int, store Store
 // IdleTimeout 返回当前空闲退出时间（0 = 不自动退出）。
 func (m *Manager) IdleTimeout() time.Duration { return time.Duration(m.idle.Load()) }
 
+// IsStarting 报告该插件是否有正在进行的冷启动。
+// 安装/更新插件前用它避开「一边拉起旧二进制、一边替换目录」的竞态。
+func (m *Manager) IsStarting(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.starting[name]
+	return ok
+}
+
 // SetIdle 动态调整空闲退出时间（设置页保存后调用）。
 //
 // 除了换数值，还必须补建计时器：从「0（不退出）」改成「30 分钟」时，
@@ -173,13 +192,16 @@ func (m *Manager) IdleTimeout() time.Duration { return time.Duration(m.idle.Load
 // 用户会以为设置没生效，只能重启核心。
 func (m *Manager) SetIdle(d time.Duration) {
 	m.idle.Store(int64(d))
-	if d <= 0 {
-		return
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for name, rt := range m.runtimes {
-		if rt.timer != nil || m.store.IsKeepalive(name) {
+		// 先停掉旧计时器：只改数值不重设的话，从 30 分钟改到 1 分钟不会生效，
+		// 改成 0（不自动退出）也不会取消已经武装的计时器。
+		if rt.timer != nil {
+			rt.timer.Stop()
+			rt.timer = nil
+		}
+		if d <= 0 || m.store.IsKeepalive(name) || rt.inflight.Load() > 0 {
 			continue
 		}
 		m.armIdleLocked(rt)
@@ -275,8 +297,20 @@ func (m *Manager) reviveKeepalive() {
 func (m *Manager) Start(name string) (*Runtime, error) {
 	m.mu.Lock()
 	if rt, ok := m.runtimes[name]; ok {
-		m.mu.Unlock()
-		return waitReady(name, rt)
+		// 核心启动时认领的残留进程没有 reap goroutine：它若已经崩溃，状态页会永远显示
+		// 「运行中」。这里在真正使用前核对一次进程身份，死了就清掉条目并重新拉起。
+		if rt.adopted && !sameProcess(rt) {
+			delete(m.runtimes, name)
+			if rt.timer != nil {
+				rt.timer.Stop()
+				rt.timer = nil
+			}
+			m.savePortMapLocked()
+			m.log.Info("adopted plugin process exited, relaunching", "plugin", name, "pid", rt.pid)
+		} else {
+			m.mu.Unlock()
+			return waitReady(name, rt)
+		}
 	}
 	if sc, ok := m.starting[name]; ok {
 		m.mu.Unlock()
@@ -301,6 +335,9 @@ func (m *Manager) Start(name string) (*Runtime, error) {
 	sc.rt, sc.err = rt, err
 	if err == nil {
 		m.runtimes[name] = rt
+		if m.reserved[rt.port] == name {
+			delete(m.reserved, rt.port)
+		}
 		m.savePortMapLocked()
 	}
 	m.mu.Unlock()
@@ -369,10 +406,29 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	// 端口分配要遍历当前占用（内存 + 端口探测），只需短暂持锁
 	m.mu.Lock()
 	port, err := m.allocPortLocked(mf.Bind)
+	if err == nil {
+		if m.reserved == nil {
+			m.reserved = map[int]string{}
+		}
+		// 预留端口：从这一刻到插件登记进 runtimes 之前，别的冷启动不得再选它。
+		m.reserved[port] = name
+	}
 	m.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
+	// 失败路径必须释放预留；成功路径把预留交给 Start 在登记 runtimes 后释放。
+	launched := false
+	defer func() {
+		if launched {
+			return
+		}
+		m.mu.Lock()
+		if m.reserved[port] == name {
+			delete(m.reserved, port)
+		}
+		m.mu.Unlock()
+	}()
 	logPath := filepath.Join(m.Home, "logs", "plugins", name+".log")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return nil, fmt.Errorf("创建插件日志目录失败: %w", err)
@@ -420,7 +476,18 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 		_ = cmd.Wait()
 		return nil, rt.readyErr
 	}
+	// 端口「有人在听」不等于「我们的插件在听」：若插件 bind 失败已退出，而恰好有别的
+	// 进程占着这个端口，waitPort 会误判就绪，请求就会串到别的服务上。这里复核一次
+	// 进程身份；已退出的直接判启动失败。
+	if !sameProcess(rt) {
+		rt.readyErr = fmt.Errorf("插件启动后立即退出：%s", startupTail(logPath))
+		close(rt.ready)
+		killProc(rt)
+		_ = cmd.Wait()
+		return nil, rt.readyErr
+	}
 	close(rt.ready)
+	launched = true
 	return rt, nil
 }
 
@@ -491,6 +558,51 @@ func (m *Manager) Touch(name string) {
 	}
 }
 
+// PinRuntime 标记一次「在途请求」开始（网关转发前调用，必须与 UnpinRuntime 成对）。
+//
+// 为什么要单独计数而不是只 Touch：WebSocket、SSE、大文件下载、Docker pull 这类
+// 请求可能持续几分钟到几十分钟，期间没有新的 HTTP 请求进来，只看 lastUse 会让
+// 空闲退出在连接中途把插件杀掉。在途期间直接停掉空闲计时器，最后一个请求结束时
+// 再重新武装。
+func (m *Manager) PinRuntime(rt *Runtime) {
+	if rt == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.runtimes[rt.name]
+	if !ok || cur != rt {
+		return // 已被停止/替换，不要给旧 Runtime 记数
+	}
+	rt.inflight.Add(1)
+	if rt.timer != nil {
+		rt.timer.Stop()
+		rt.timer = nil
+	}
+	rt.lastUse.Store(time.Now().UnixNano())
+}
+
+// UnpinRuntime 标记一次在途请求结束；没有在途请求后按空闲策略重新武装计时器。
+func (m *Manager) UnpinRuntime(rt *Runtime) {
+	if rt == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.runtimes[rt.name]
+	if !ok || cur != rt {
+		return
+	}
+	if rt.inflight.Add(-1) > 0 {
+		return
+	}
+	rt.inflight.Store(0)
+	rt.lastUse.Store(time.Now().UnixNano())
+	if !m.store.IsKeepalive(rt.name) {
+		m.armIdleLocked(rt)
+	}
+}
+
 // Status 返回插件运行状态。
 func (m *Manager) Status(name string) Status {
 	m.mu.Lock()
@@ -513,6 +625,18 @@ func (m *Manager) StatusAll(names []string) map[string]Status {
 // statusLocked 是 Status/StatusAll 的共用实现（调用方须持锁）。
 func (m *Manager) statusLocked(name string) Status {
 	if rt, ok := m.runtimes[name]; ok {
+		// 认领的残留进程没有 reap goroutine：进程死掉后条目会一直留着，
+		// 状态页显示「运行中」而网关请求实际会 502。这里顺手核对并清理。
+		if rt.adopted && !sameProcess(rt) {
+			delete(m.runtimes, name)
+			if rt.timer != nil {
+				rt.timer.Stop()
+				rt.timer = nil
+			}
+			m.savePortMapLocked()
+			m.log.Info("adopted plugin process exited, entry cleaned", "plugin", name, "pid", rt.pid)
+			return Status{Running: false}
+		}
 		return Status{Running: true, Port: rt.port, PID: rt.pid,
 			StartedAt: rt.startedAt.Format(time.RFC3339), Adopted: rt.adopted}
 	}
@@ -593,6 +717,19 @@ func (m *Manager) armIdleLocked(rt *Runtime) {
 			m.mu.Unlock()
 			return
 		}
+		// 计时器已触发但回调排队期间用户把空闲退出改成了 0（不自动退出）：
+		// 此时不能再按旧策略删进程，否则「关掉空闲退出」形同虚设。
+		if m.IdleTimeout() <= 0 {
+			rt.timer = nil
+			m.mu.Unlock()
+			return
+		}
+		// 有在途请求（WebSocket / SSE / 大文件 / 长任务）时绝不杀进程；
+		// 计时器就此结束，等最后一个请求 Unpin 时重新武装。
+		if rt.inflight.Load() > 0 {
+			m.mu.Unlock()
+			return
+		}
 		// 计时器触发时刻可能被其它 goroutine 顺延过一次，按最后活跃时间再判
 		if remain := m.IdleTimeout(); remain > 0 && time.Since(time.Unix(0, rt.lastUse.Load())) < remain {
 			rt.timer.Reset(remain) // 刚被 Touch 过，顺延
@@ -614,6 +751,9 @@ func (m *Manager) allocPortLocked(bind string) (int, error) {
 		bind = "127.0.0.1"
 	}
 	for p := m.PortLo; p <= m.PortHi; p++ {
+		if _, reserved := m.reserved[p]; reserved {
+			continue
+		}
 		inUse := false
 		for _, rt := range m.runtimes {
 			if rt.port == p {

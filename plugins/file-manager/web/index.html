@@ -15,119 +15,315 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>文件管理</title>
-<style>
-  /* 莫奈配色（与面板一致） */
-  :root { --bg:#f6f4ef; --panel:#ffffff; --panel2:#f1f2ec; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; --accent-hi:#5e7f58; --danger:#c2715f; --ok:#7fa05e; --warn:#d1a04c; }
-  * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; font-size:14px; padding:18px 20px; }
-  h1 { font-size:17px; margin-bottom:2px; }
-  .sub { color:var(--muted); font-size:12px; margin-bottom:12px; word-break:break-all; }
-  .toolbar { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center; }
-  .toolbar .grow { flex:1; }
-  input[type=search] { padding:6px 10px; border:1px solid var(--border); border-radius:8px; background:var(--panel); color:var(--text); font-size:13px; min-width:160px; outline:none; }
-  input[type=search]:focus { border-color:var(--accent); }
-  button, .btn {
-    padding:6px 13px; border:1px solid var(--border); border-radius:8px;
-    background:var(--panel); color:var(--text); cursor:pointer; font-size:13px;
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title data-i18n="pageTitle">文件管理</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
+<script src="/js/panel-theme.js"></script>
+<script>
+window.PLUGIN_I18N = {
+  'zh-CN': {
+    pageTitle: '文件管理',
+    heading: '📁 文件管理',
+    rootLabel: '根目录：',
+    copyPathHint: '点击复制路径',
+    truncHint: '· 目录条目过多，仅显示前 20000 项',
+    diskTitle: '💽 磁盘 / 挂载点',
+    loading: '加载中…',
+    upBtn: '⬆ 上级',
+    refreshBtn: '⟳ 刷新',
+    refreshingBtn: '⟳ 刷新中…',
+    mkdirBtn: '＋ 新建目录',
+    newFileBtn: '📄 新建文件',
+    uploadBtn: '📤 上传文件',
+    searchPh: '筛选当前目录…',
+    copyBtn: '📋 复制',
+    moveBtn: '➡ 移动',
+    delSelectedBtn: '🗑 删除所选',
+    selectAll: '全选',
+    thName: '名称',
+    thMode: '权限',
+    thOwner: '属主',
+    thSize: '大小',
+    thMtime: '修改时间',
+    thActions: '操作',
+    emptyDir: '这个目录是空的',
+    fsEditTitle: '全屏编辑',
+    fsEnter: '⛶ 全屏',
+    fsExit: '⛶ 退出全屏',
+    closeEdit: '✕ 关闭',
+    emptyContentPh: '文件内容为空',
+    cancel: '取消',
+    saveBtn: '💾 保存 (Ctrl+S)',
+    savingBtn: '💾 保存中…',
+    retry: '重试',
+    retryUpload: '重试剩余文件',
+    dropHint: '松开以上传到当前目录',
+    rootDir: '根目录',
+    linkBadge: '链接',
+    open: '打开',
+    edit: '编辑',
+    download: '下载',
+    rename: '重命名',
+    del: '删除',
+    emptyFiltered: '没有匹配「{q}」的条目',
+    selectedCount: '已选 {n} 项',
+    loadingDir: '正在加载目录…',
+    loadFailed: '读取失败：{msg}',
+    uploadDone: '上传完成：{names}',
+    uploadFail: '上传失败 {name}：{msg}',
+    uploadAbort: '上传中断：{name}',
+    uploadFailCount: '有 {n} 个文件未上传，可点击下方按钮重试。',
+    uploadInProgress: '正在上传其它文件，请稍候…',
+    openingFile: '正在打开 {name}…',
+    readFailed: '读取文件失败：{msg}',
+    savedPath: '已保存 {path}',
+    saveFailed: '保存失败：{msg}',
+    mkdirPrompt: '新目录名称：',
+    mkdirDone: '已创建目录 {name}',
+    newFilePrompt: '新文件名：',
+    renamePrompt: '重命名为：',
+    renameDone: '已重命名为 {name}',
+    deleteOneConfirm: '确定删除 {path} ？\n此操作不可恢复。',
+    deletedPath: '已删除 {path}',
+    deleteSelectedConfirm: '确定删除所选的 {n} 项？\n\n{list}\n\n此操作不可恢复。',
+    deletePartial: '已删除 {done} 项，失败 {failed} 项',
+    deleteDoneCount: '已删除 {n} 项',
+    moveToPrompt: '移动到目录（根内路径，如 /home）：',
+    copyToPrompt: '复制到目录（根内路径，如 /home）：',
+    copyPartial: '复制完成 {done} 项，失败 {failed} 项',
+    movePartial: '移动完成 {done} 项，失败 {failed} 项',
+    copyDone: '已复制 {done} 项到 {dest}',
+    moveDone: '已移动 {done} 项到 {dest}',
+    skippedLinks: '；跳过 {n} 个链接/特殊文件（不跟随复制）',
+    noDisks: '（无可用磁盘）',
+    disksLoadFailed: '磁盘读取失败：{msg}',
+    nameColumnLabel: '文件名'
+  },
+  en: {
+    pageTitle: 'Files',
+    heading: '📁 File Manager',
+    rootLabel: 'Root: ',
+    copyPathHint: 'Click to copy path',
+    truncHint: '· Too many entries; showing the first 20,000 only',
+    diskTitle: '💽 Disks / Mounts',
+    loading: 'Loading…',
+    upBtn: '⬆ Up',
+    refreshBtn: '⟳ Refresh',
+    refreshingBtn: '⟳ Refreshing…',
+    mkdirBtn: '＋ New folder',
+    newFileBtn: '📄 New file',
+    uploadBtn: '📤 Upload',
+    searchPh: 'Filter current folder…',
+    copyBtn: '📋 Copy',
+    moveBtn: '➡ Move',
+    delSelectedBtn: '🗑 Delete selected',
+    selectAll: 'Select all',
+    thName: 'Name',
+    thMode: 'Mode',
+    thOwner: 'Owner',
+    thSize: 'Size',
+    thMtime: 'Modified',
+    thActions: 'Actions',
+    emptyDir: 'This folder is empty',
+    fsEditTitle: 'Fullscreen editor',
+    fsEnter: '⛶ Fullscreen',
+    fsExit: '⛶ Exit fullscreen',
+    closeEdit: '✕ Close',
+    emptyContentPh: 'File is empty',
+    cancel: 'Cancel',
+    saveBtn: '💾 Save (Ctrl+S)',
+    savingBtn: '💾 Saving…',
+    retry: 'Retry',
+    retryUpload: 'Retry remaining files',
+    dropHint: 'Drop files to upload to current folder',
+    rootDir: 'Root',
+    linkBadge: 'Link',
+    open: 'Open',
+    edit: 'Edit',
+    download: 'Download',
+    rename: 'Rename',
+    del: 'Delete',
+    emptyFiltered: 'No entries matching "{q}"',
+    selectedCount: '{n} selected',
+    loadingDir: 'Loading folder…',
+    loadFailed: 'Load failed: {msg}',
+    uploadDone: 'Upload complete: {names}',
+    uploadFail: 'Upload failed for {name}: {msg}',
+    uploadAbort: 'Upload interrupted: {name}',
+    uploadFailCount: '{n} file(s) were not uploaded. Use the button below to retry.',
+    uploadInProgress: 'Another upload is already in progress…',
+    openingFile: 'Opening {name}…',
+    readFailed: 'Could not read file: {msg}',
+    savedPath: 'Saved {path}',
+    saveFailed: 'Save failed: {msg}',
+    mkdirPrompt: 'New folder name:',
+    mkdirDone: 'Created folder {name}',
+    newFilePrompt: 'New file name:',
+    renamePrompt: 'Rename to:',
+    renameDone: 'Renamed to {name}',
+    deleteOneConfirm: 'Delete {path}?\nThis action cannot be undone.',
+    deletedPath: 'Deleted {path}',
+    deleteSelectedConfirm: 'Delete the selected {n} item(s)?\n\n{list}\n\nThis action cannot be undone.',
+    deletePartial: 'Deleted {done} item(s), {failed} failed',
+    deleteDoneCount: 'Deleted {n} item(s)',
+    moveToPrompt: 'Move to folder (path inside root, e.g. /home):',
+    copyToPrompt: 'Copy to folder (path inside root, e.g. /home):',
+    copyPartial: 'Copied {done} item(s), {failed} failed',
+    movePartial: 'Moved {done} item(s), {failed} failed',
+    copyDone: 'Copied {done} item(s) to {dest}',
+    moveDone: 'Moved {done} item(s) to {dest}',
+    skippedLinks: '; skipped {n} link(s)/special file(s) (links are never followed)',
+    noDisks: '(No disks available)',
+    disksLoadFailed: 'Could not load disks: {msg}',
+    nameColumnLabel: 'File name'
   }
-  button:hover:not(:disabled), .btn:hover { border-color:var(--accent); }
+};
+</script>
+<script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-plugin-ui.js"></script>
+<style>
+  /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
+     这里只写本页布局，不再自带色板。 */
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { max-width:100%; overflow-x:hidden; }
+  body { background:var(--bg); color:var(--text); font-family:var(--font-sans); font-size:var(--fs-md); line-height:var(--line);
+    padding:var(--space-4) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom, 0px)); }
+  h1 { font-size:var(--fs-lg); margin-bottom:var(--space-1); }
+  .sub { color:var(--muted); font-size:var(--fs-sm); margin-bottom:var(--space-3); word-break:break-all; }
+  #rootbar { font-family:var(--font-mono); color:var(--text); background:var(--panel); border:1px solid var(--border);
+    border-radius:var(--radius-sm); padding:1px 7px; cursor:copy; }
+  .toolbar { display:flex; gap:var(--space-2); margin-bottom:var(--space-3); flex-wrap:wrap; align-items:center; }
+  .toolbar .grow { flex:1; }
+  input[type=search] { padding:var(--space-2) var(--space-3); min-height:38px; border:1px solid var(--border); border-radius:var(--radius-sm);
+    background:var(--panel); color:var(--text); font-size:var(--fs-base); font-family:inherit; min-width:160px; outline:none; }
+  input[type=search]:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  button, .btn {
+    padding:var(--space-2) var(--space-4); min-height:38px; border:1px solid var(--border); border-radius:var(--radius-sm);
+    background:var(--panel); color:var(--text); cursor:pointer; font-size:var(--fs-base); font-family:inherit;
+    touch-action:manipulation; user-select:none; transition:var(--transition);
+  }
+  .btn { display:inline-flex; align-items:center; justify-content:center; }
+  button:hover:not(:disabled), .btn:hover { border-color:var(--accent); color:var(--accent-hi); }
   button:disabled { opacity:.45; cursor:not-allowed; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  button.primary:hover:not(:disabled) { background:var(--accent-hi); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+  button.primary:hover:not(:disabled) { background:var(--accent-hi); border-color:var(--accent-hi); color:var(--on-accent); }
   button.danger { border-color:var(--danger); color:var(--danger); }
-  button.danger:hover:not(:disabled) { background:var(--danger); color:#fff; }
-  button.sm { padding:2px 9px; font-size:12px; }
+  button.danger:hover:not(:disabled) { background:var(--danger); color:var(--on-accent); }
+  button.sm { padding:var(--space-1) var(--space-3); min-height:32px; font-size:var(--fs-sm); }
   /* 面包屑 */
-  .crumbs { display:flex; align-items:center; gap:3px; flex-wrap:wrap; margin-bottom:10px; font-size:13px; }
-  .crumbs a { color:var(--accent-hi); cursor:pointer; text-decoration:none; padding:2px 5px; border-radius:5px; }
+  .crumbs { display:flex; align-items:center; gap:var(--space-1); flex-wrap:wrap; margin-bottom:var(--space-3); font-size:var(--fs-base); }
+  .crumbs a { color:var(--accent-hi); cursor:pointer; text-decoration:none; padding:4px var(--space-2); border-radius:var(--radius-sm); }
   .crumbs a:hover { background:var(--panel); }
   .crumbs span.sep { color:var(--muted); }
-  .crumbs .cur { color:var(--text); font-weight:600; }
-  /* 表格 */
-  .table-wrap { background:var(--panel); border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+  .crumbs .cur { color:var(--text); font-weight:600; word-break:break-all; }
+  /* 表格：窄屏下只在容器内部横向滚动，不撑破页面；禁止横向滑动触发浏览器后退手势 */
+  .table-wrap { background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); overflow-x:auto;
+    overscroll-behavior-x:contain; -webkit-overflow-scrolling:touch; box-shadow:var(--shadow); transition:opacity .15s; }
+  .table-wrap.loading { opacity:.65; }
   table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); font-size:13px; vertical-align:middle; }
-  th { color:var(--muted); font-weight:500; white-space:nowrap; background:var(--panel2); position:sticky; top:0; z-index:1; }
+  th, td { text-align:left; padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); font-size:var(--fs-base); vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; white-space:nowrap; background:var(--panel-2); position:sticky; top:0; z-index:1; }
   tr:last-child td { border-bottom:none; }
-  tbody tr:hover td { background:var(--panel2); }
+  tbody tr:hover td { background:var(--panel-2); }
   tr.dir-row { cursor:pointer; }
-  tr.selected td { background:#eef3ea; }
-  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--muted); }
-  .name-cell { display:flex; align-items:center; gap:7px; min-width:0; }
+  tr.selected td { background:var(--accent-soft); }
+  .row-check { width:16px; height:16px; cursor:pointer; accent-color:var(--accent); }
+  .mono { font-family:var(--font-mono); font-size:var(--fs-sm); color:var(--muted); }
+  .name-cell { display:flex; align-items:center; gap:var(--space-2); min-width:0; }
   .name-cell .fname { word-break:break-all; }
-  .name-cell .lnk { font-size:11px; color:var(--warn); border:1px solid var(--warn); border-radius:4px; padding:0 4px; }
-  .row-actions { display:flex; gap:4px; justify-content:flex-end; white-space:nowrap; }
-  .empty { padding:26px; text-align:center; color:var(--muted); font-size:13px; }
+  .name-cell .lnk { font-size:var(--fs-xs); color:var(--warn); border:1px solid var(--warn); background:var(--warn-soft);
+    border-radius:var(--radius-sm); padding:0 var(--space-1); flex-shrink:0; }
+  .row-actions { display:flex; gap:var(--space-1); justify-content:flex-end; white-space:nowrap; }
+  .empty { padding:var(--space-6); text-align:center; color:var(--muted); font-size:var(--fs-base); }
   /* 状态行 */
-  .status { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; min-height:20px; font-size:12.5px; }
-  .status .msg { color:var(--muted); }
-  .status .msg.err { color:var(--danger); }
-  .status .msg.ok { color:var(--ok); }
+  .status { display:flex; justify-content:space-between; align-items:center; gap:var(--space-3); margin-top:var(--space-2);
+    min-height:24px; font-size:var(--fs-sm); flex-wrap:wrap; }
+  .status .left { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; min-width:0; }
+  .status .msg { color:var(--muted); overflow-wrap:anywhere; }
+  .status .msg.err { color:var(--danger); background:var(--danger-soft); padding:4px var(--space-2); border-radius:var(--radius-sm); }
+  .status .msg.ok { color:var(--ok); background:var(--ok-soft); padding:4px var(--space-2); border-radius:var(--radius-sm); }
   /* 上传进度 */
-  #up-progress { position:fixed; right:20px; bottom:20px; width:290px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 14px; box-shadow:0 6px 22px rgba(0,0,0,.12); z-index:80; }
-  #up-progress .up-name { font-size:12.5px; word-break:break-all; margin-bottom:7px; }
-  #up-progress .up-track { height:6px; background:var(--bg); border-radius:99px; overflow:hidden; }
+  #up-progress { position:fixed; right:var(--space-5); bottom:var(--space-5); width:300px; max-width:calc(100vw - 2 * var(--space-3));
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:var(--space-3) var(--space-4); box-shadow:var(--shadow); z-index:80; }
+  #up-progress .up-name { font-size:var(--fs-sm); word-break:break-all; margin-bottom:var(--space-2); }
+  #up-progress .up-track { height:6px; background:var(--bg-2); border-radius:var(--radius-pill); overflow:hidden; }
   #up-progress .up-track i { display:block; height:100%; width:0; background:var(--accent); transition:width .15s linear; }
-  #up-progress .up-meta { font-size:11.5px; color:var(--muted); margin-top:6px; display:flex; justify-content:space-between; }
-  /* 拖拽高亮 */
+  #up-progress .up-meta { font-size:var(--fs-xs); color:var(--muted); margin-top:var(--space-2); display:flex; justify-content:space-between; }
+  /* 拖拽高亮（提示文字随语言切换更新 CSS 变量） */
   body.dragging .table-wrap { outline:2px dashed var(--accent); outline-offset:-6px; }
-  body.dragging::after { content:"松开以上传到当前目录"; position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
-    background:rgba(125,155,118,.12); color:var(--accent-hi); font-size:18px; font-weight:600; pointer-events:none; z-index:70; }
+  body.dragging::after { content:var(--drop-text, "松开以上传到当前目录"); position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    padding:var(--space-4); text-align:center; background:var(--accent-soft); color:var(--accent-hi); font-size:var(--fs-xl); font-weight:600; pointer-events:none; z-index:70; }
   /* 编辑弹窗 */
   #edit-mask { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; }
   #edit-modal {
     position:fixed; left:50%; top:5%; transform:translateX(-50%);
     width:min(900px, 94vw); z-index:60;
-    background:var(--panel); border:1px solid var(--border); border-radius:12px;
-    padding:16px; display:flex; flex-direction:column; gap:10px; max-height:90vh;
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:var(--space-4); display:flex; flex-direction:column; gap:var(--space-3); max-height:90vh; max-height:90dvh; box-shadow:var(--shadow);
   }
-  #edit-modal .m-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  #edit-modal h3 { font-size:14.5px; word-break:break-all; }
+  #edit-modal .m-head { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); flex-wrap:wrap; }
+  #edit-modal h3 { font-size:var(--fs-md); word-break:break-all; }
+  #edit-path { cursor:copy; }
   #edit-modal textarea {
     flex:1; min-height:52vh; resize:vertical;
-    background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:8px;
-    padding:10px; font-family:ui-monospace,Consolas,monospace; font-size:12.5px; line-height:1.5; outline:none;
+    background:var(--bg-2); color:var(--text); border:1px solid var(--border); border-radius:var(--radius-sm);
+    padding:var(--space-3); font-family:var(--font-mono); font-size:var(--fs-sm); line-height:var(--line); outline:none;
   }
-  #edit-modal textarea:focus { border-color:var(--accent); }
-  #edit-modal .m-foot { display:flex; gap:8px; justify-content:flex-end; align-items:center; }
+  #edit-modal textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  #edit-modal .m-foot { display:flex; gap:var(--space-2); justify-content:flex-end; align-items:center; flex-wrap:wrap; }
   .hidden { display:none !important; }
   .muted { color:var(--muted); }
   /* 磁盘侧边栏 */
-  .fm-wrap { display:flex; gap:12px; align-items:flex-start; }
+  .fm-wrap { display:flex; gap:var(--space-3); align-items:flex-start; }
   #disk-side {
-    width:210px; flex-shrink:0; position:sticky; top:14px;
-    background:var(--panel); border:1px solid var(--border); border-radius:12px;
-    padding:11px; max-height:calc(100vh - 40px); overflow-y:auto;
+    width:210px; flex-shrink:0; position:sticky; top:var(--space-4);
+    background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:var(--space-3); max-height:calc(100vh - 40px); overflow-y:auto; box-shadow:var(--shadow); transition:opacity .15s;
   }
-  #disk-side h3 { font-size:12px; color:var(--muted); letter-spacing:1px; margin-bottom:9px; }
-  .disk-item { padding:8px 9px; border-radius:8px; cursor:pointer; margin-bottom:4px; border:1px solid transparent; }
-  .disk-item:hover { background:var(--panel2); border-color:var(--border); }
-  .disk-item.active { border-color:var(--accent); background:#eef3ea; }
-  .disk-item .di-mp { font-size:12.5px; font-weight:600; word-break:break-all; }
-  .disk-item .di-dev { font-size:11px; color:var(--muted); word-break:break-all; margin-top:1px; }
-  .disk-item .di-bar { height:5px; background:var(--bg); border-radius:99px; margin-top:6px; overflow:hidden; }
+  #disk-side h3 { font-size:var(--fs-sm); color:var(--muted); letter-spacing:1px; margin-bottom:var(--space-2); }
+  .disk-item { padding:var(--space-2) var(--space-3); min-height:44px; border-radius:var(--radius-sm); cursor:pointer; margin-bottom:var(--space-1); border:1px solid transparent; }
+  .disk-item:hover { background:var(--panel-2); border-color:var(--border); }
+  .disk-item.active { border-color:var(--accent); background:var(--accent-soft); }
+  .disk-item .di-mp { font-size:var(--fs-sm); font-weight:600; word-break:break-all; }
+  .disk-item .di-dev { font-size:var(--fs-xs); color:var(--muted); word-break:break-all; margin-top:2px; }
+  .disk-item .di-bar { height:5px; background:var(--bg-2); border-radius:var(--radius-pill); margin-top:var(--space-2); overflow:hidden; }
   .disk-item .di-bar i { display:block; height:100%; background:var(--accent); }
   .disk-item .di-bar i.warn { background:var(--warn); }
   .disk-item .di-bar i.hot { background:var(--danger); }
-  .disk-item .di-pct { font-size:11px; color:var(--muted); margin-top:3px; }
+  .disk-item .di-pct { font-size:var(--fs-xs); color:var(--muted); margin-top:var(--space-1); }
   .fm-main { flex:1; min-width:0; }
   @media (max-width:820px) {
     .fm-wrap { flex-direction:column; }
     #disk-side { width:100%; position:static; max-height:190px; }
   }
+  @media (max-width:720px) {
+    body { padding:var(--space-3); }
+    .toolbar { gap:var(--space-2); }
+    .toolbar .grow { display:none; }
+    .toolbar input[type=search] { flex:1 1 100%; min-width:0; order:1; font-size:16px; min-height:42px; }
+    .toolbar button, .toolbar .btn { min-height:42px; flex:1 1 auto; padding:var(--space-2) var(--space-3); }
+    .table-wrap table { min-width:600px; }
+    .row-actions { flex-wrap:wrap; white-space:normal; }
+    .row-actions button.sm { min-height:36px; }
+    .crumbs { font-size:var(--fs-sm); }
+    .crumbs a { padding:6px var(--space-2); }
+    #up-progress { right:var(--space-3); bottom:var(--space-3); }
+    #edit-modal { top:2%; width:96vw; padding:var(--space-3); max-height:95dvh; }
+    #edit-modal textarea { min-height:44vh; font-size:16px; }
+    #edit-modal .m-foot button { min-height:40px; flex:1 1 auto; }
+  }
 </style>
 </head>
 <body>
-  <h1>📁 文件管理</h1>
-  <div class="sub">根目录：<span id="rootbar">/</span> <span id="trunc-hint" class="hidden">· 目录条目过多，仅显示前 20000 项</span></div>
+  <h1 data-i18n="heading">📁 文件管理</h1>
+  <div class="sub"><span data-i18n="rootLabel">根目录：</span><span id="rootbar" data-copy="" title="点击复制路径" data-i18n-title="copyPathHint">/</span> <span id="trunc-hint" class="hidden" data-i18n="truncHint">· 目录条目过多，仅显示前 20000 项</span></div>
 
   <div class="fm-wrap">
   <!-- 磁盘侧边栏 -->
   <aside id="disk-side">
-    <h3>💽 磁盘 / 挂载点</h3>
-    <div id="disk-list"><div class="muted" style="font-size:12px">加载中…</div></div>
+    <h3 data-i18n="diskTitle">💽 磁盘 / 挂载点</h3>
+    <div id="disk-list"><div class="muted" style="font-size:var(--fs-sm)">加载中…</div></div>
   </aside>
 
   <div class="fm-main">
@@ -136,25 +332,25 @@
 
   <!-- 工具栏 -->
   <div class="toolbar">
-    <button id="btn-up">⬆ 上级</button>
-    <button id="btn-refresh">⟳ 刷新</button>
-    <button id="btn-mkdir">＋ 新建目录</button>
-    <button id="btn-newfile">📄 新建文件</button>
-    <label class="btn" style="display:inline-block">📤 上传文件<input type="file" id="file-input" multiple style="display:none"></label>
+    <button id="btn-up" data-i18n="upBtn">⬆ 上级</button>
+    <button id="btn-refresh" data-i18n="refreshBtn">⟳ 刷新</button>
+    <button id="btn-mkdir" data-i18n="mkdirBtn">＋ 新建目录</button>
+    <button id="btn-newfile" data-i18n="newFileBtn">📄 新建文件</button>
+    <label class="btn"><span data-i18n="uploadBtn">📤 上传文件</span><input type="file" id="file-input" multiple style="display:none"></label>
     <span class="grow"></span>
-    <input type="search" id="q" placeholder="筛选当前目录…">
-    <button id="btn-copy" disabled>📋 复制</button>
-    <button id="btn-move" disabled>➡ 移动</button>
-    <button id="btn-del" class="danger" disabled>🗑 删除所选</button>
+    <input type="search" id="q" placeholder="筛选当前目录…" data-i18n-ph="searchPh">
+    <button id="btn-copy" data-i18n="copyBtn" disabled>📋 复制</button>
+    <button id="btn-move" data-i18n="moveBtn" disabled>➡ 移动</button>
+    <button id="btn-del" class="danger" data-i18n="delSelectedBtn" disabled>🗑 删除所选</button>
   </div>
 
   <!-- 文件列表 -->
-  <div class="table-wrap">
+  <div class="table-wrap" id="table-wrap">
     <table>
       <thead><tr>
-        <th style="width:34px"><input type="checkbox" id="check-all" title="全选"></th>
-        <th>名称</th><th style="width:120px">权限</th><th style="width:110px">属主</th>
-        <th style="width:96px">大小</th><th style="width:150px">修改时间</th><th style="width:230px;text-align:right">操作</th>
+        <th style="width:34px"><input type="checkbox" class="row-check" id="check-all" title="全选" data-i18n-title="selectAll"></th>
+        <th data-i18n="thName">名称</th><th style="width:120px" data-i18n="thMode">权限</th><th style="width:110px" data-i18n="thOwner">属主</th>
+        <th style="width:96px" data-i18n="thSize">大小</th><th style="width:150px" data-i18n="thMtime">修改时间</th><th style="width:230px;text-align:right" data-i18n="thActions">操作</th>
       </tr></thead>
       <tbody id="tbody"></tbody>
     </table>
@@ -162,7 +358,10 @@
   </div>
 
   <div class="status">
-    <span class="msg" id="status-msg"></span>
+    <div class="left">
+      <span class="msg" id="status-msg"></span>
+      <button class="sm hidden" id="btn-retry-load" data-i18n="retry">重试</button>
+    </div>
     <span class="muted" id="sel-count"></span>
   </div>
   </div><!-- /fm-main -->
@@ -173,33 +372,43 @@
     <div class="up-name" id="up-name">-</div>
     <div class="up-track"><i id="up-bar"></i></div>
     <div class="up-meta"><span id="up-pct">0%</span><span id="up-size"></span></div>
+    <button class="sm hidden" id="btn-retry-upload" style="margin-top:8px" data-i18n="retryUpload">重试剩余文件</button>
   </div>
 
   <!-- 文本编辑弹窗 -->
   <div id="edit-mask" class="hidden"></div>
-  <div id="edit-modal" class="hidden">
+  <div id="edit-modal" class="hidden" role="dialog" aria-modal="true">
     <div class="m-head">
-      <h3 id="edit-path">-</h3>
-      <div style="display:flex;gap:6px">
-        <button class="sm" id="btn-full" title="全屏编辑">⛶ 全屏</button>
-        <button class="danger sm" id="btn-close-edit">✕ 关闭</button>
+      <h3 id="edit-path" data-copy="" title="点击复制路径" data-i18n-title="copyPathHint">-</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="sm" id="btn-full" title="全屏编辑" data-i18n-title="fsEditTitle"><span id="btn-full-label" data-i18n="fsEnter">⛶ 全屏</span></button>
+        <button class="danger sm" id="btn-close-edit" data-i18n="closeEdit">✕ 关闭</button>
       </div>
     </div>
-    <textarea id="edit-content" spellcheck="false" placeholder="文件内容为空"></textarea>
+    <textarea id="edit-content" spellcheck="false" placeholder="文件内容为空" data-i18n-ph="emptyContentPh"></textarea>
     <div class="m-foot">
       <span class="muted" id="edit-info"></span>
       <span class="grow"></span>
-      <button id="btn-cancel-edit">取消</button>
+      <button id="btn-cancel-edit" data-i18n="cancel">取消</button>
       <button class="primary" id="btn-save">💾 保存 (Ctrl+S)</button>
     </div>
   </div>
 
 <script>
+const t = (key, vars) => (window.MPI18N ? MPI18N.t(key, vars) : key);
+
 /* ---------- 状态 ---------- */
 let currentPath = '/';    // 当前浏览目录（根内路径）
 let editingPath = null;   // 正在编辑的文件
 let allEntries = [];      // 当前目录全部条目（筛选用）
 let selected = new Set(); // 已勾选的条目名
+let loading = false;      // 目录列表是否正在加载
+let loadSeq = 0;          // 目录加载序号，丢弃过期响应
+let saveBusy = false;     // 编辑器保存中
+let uploading = false;    // 是否有上传任务在进行
+let retryUploadFiles = null; // 上传失败后待重试的剩余文件
+let disksState = 'loading';  // loading / loaded / empty / error
+let disksErrMsg = '';        // 磁盘加载失败原因（语言切换时重绘）
 
 const $ = (id) => document.getElementById(id);
 
@@ -219,13 +428,14 @@ function fmtSize(n) {
   return (n / 1099511627776).toFixed(2) + ' TB';
 }
 
-/** 统一状态提示 */
+/** 统一状态提示：保留底部状态栏，同时用共享浮动轻提示反馈结果（移动端滚长列表也能看到） */
 function toast(msg, kind) {
   const el = $('status-msg');
   el.textContent = msg || '';
   el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
   clearTimeout(toast._t);
   if (msg && kind === 'ok') toast._t = setTimeout(() => { el.textContent = ''; }, 3000);
+  if (msg && (kind === 'ok' || kind === 'err') && window.MPUI) MPUI.toast(msg, kind);
 }
 
 /** 调本插件 API（相对路径，经面板网关转发） */
@@ -246,7 +456,7 @@ function renderCrumbs() {
   const box = $('crumbs');
   box.innerHTML = '';
   const rootLink = document.createElement('a');
-  rootLink.textContent = '根目录';
+  rootLink.textContent = t('rootDir');
   rootLink.addEventListener('click', () => { currentPath = '/'; load(); });
   box.appendChild(rootLink);
   if (currentPath !== '/') {
@@ -277,9 +487,9 @@ function renderCrumbs() {
 /* ---------- 列表渲染 ---------- */
 function rowHTML(it) {
   const icon = it.dir ? '📁' : '📄';
-  const lnk = it.link ? '<span class="lnk">链接</span>' : '';
+  const lnk = it.link ? `<span class="lnk">${esc(t('linkBadge'))}</span>` : '';
   return `
-    <td><input type="checkbox" class="row-check" data-name="${esc(it.name)}"></td>
+    <td><input type="checkbox" class="row-check" data-name="${esc(it.name)}" aria-label="${esc(it.name)}"></td>
     <td><div class="name-cell">${icon}<span class="fname">${esc(it.name)}</span>${lnk}</div></td>
     <td class="mono">${esc(it.mode)}</td>
     <td class="mono">${esc(it.owner)}</td>
@@ -287,17 +497,18 @@ function rowHTML(it) {
     <td class="muted">${esc(it.mtime)}</td>
     <td><div class="row-actions">
       ${it.dir
-        ? `<button class="sm" data-act="open" data-name="${esc(it.name)}">打开</button>`
-        : `<button class="sm" data-act="edit" data-name="${esc(it.name)}">编辑</button>
-           <button class="sm" data-act="download" data-name="${esc(it.name)}">下载</button>`}
-      <button class="sm" data-act="rename" data-name="${esc(it.name)}">重命名</button>
-      <button class="sm danger" data-act="delete" data-name="${esc(it.name)}">删除</button>
+        ? `<button class="sm" data-act="open" data-name="${esc(it.name)}">${esc(t('open'))}</button>`
+        : `<button class="sm" data-act="edit" data-name="${esc(it.name)}">${esc(t('edit'))}</button>
+           <button class="sm" data-act="download" data-name="${esc(it.name)}">${esc(t('download'))}</button>`}
+      <button class="sm" data-act="rename" data-name="${esc(it.name)}">${esc(t('rename'))}</button>
+      <button class="sm danger" data-act="delete" data-name="${esc(it.name)}">${esc(t('del'))}</button>
     </div></td>`;
 }
 
 /** 按筛选关键字渲染表格 */
 function renderRows() {
-  const q = ($('q').value || '').trim().toLowerCase();
+  const rawQ = ($('q').value || '').trim();
+  const q = rawQ.toLowerCase();
   const list = q ? allEntries.filter(it => it.name.toLowerCase().includes(q)) : allEntries;
   const tbody = $('tbody');
   tbody.innerHTML = '';
@@ -317,37 +528,59 @@ function renderRows() {
   });
   tbody.appendChild(frag);
   $('empty').classList.toggle('hidden', list.length > 0);
-  if (q && list.length === 0) $('empty').textContent = '没有匹配「' + q + '」的条目';
-  else $('empty').textContent = '这个目录是空的';
+  if (q && list.length === 0) $('empty').textContent = t('emptyFiltered', { q: rawQ });
+  else $('empty').textContent = t('emptyDir');
   syncSelectionUI();
 }
 
 /** 更新选中计数与按钮可用状态 */
 function syncSelectionUI() {
   const n = selected.size;
-  $('sel-count').textContent = n ? ('已选 ' + n + ' 项') : '';
-  $('btn-del').disabled = n === 0;
-  $('btn-copy').disabled = n === 0;
-  $('btn-move').disabled = n === 0;
-  const checks = [...document.querySelectorAll('.row-check')];
+  $('sel-count').textContent = n ? t('selectedCount', { n }) : '';
+  $('btn-del').disabled = loading || n === 0;
+  $('btn-copy').disabled = loading || n === 0;
+  $('btn-move').disabled = loading || n === 0;
+  $('btn-up').disabled = loading || currentPath === '/';
+  const checks = [...document.querySelectorAll('#tbody .row-check')];
   const all = checks.length > 0 && checks.every(c => c.checked);
   $('check-all').checked = all;
 }
 
 /* ---------- 目录加载 ---------- */
 async function load() {
+  const seq = ++loadSeq;
+  loading = true;
+  $('table-wrap').classList.add('loading');
+  $('btn-refresh').disabled = true;
+  $('btn-refresh').textContent = t('refreshingBtn');
+  syncSelectionUI();
+  // 慢请求超过 200ms 才显示加载文字，避免快请求闪一下状态栏
+  const slowTimer = setTimeout(() => { if (loading && seq === loadSeq) toast(t('loadingDir'), ''); }, 200);
   try {
     const d = await call('api/list?path=' + encodeURIComponent(currentPath));
+    if (seq !== loadSeq) return;
     $('rootbar').textContent = d.root || '/';
     $('trunc-hint').classList.toggle('hidden', !d.truncated);
     allEntries = d.entries || [];
     selected.clear();
     renderCrumbs();
     renderRows();
-    toast(d.entries && d.entries.length ? '' : '', '');
+    toast('', '');
+    $('btn-retry-load').classList.add('hidden');
     markActiveDisk();
   } catch (e) {
-    toast(e.message, 'err');
+    if (seq !== loadSeq) return;
+    toast(t('loadFailed', { msg: e.message }), 'err');
+    $('btn-retry-load').classList.remove('hidden');
+  } finally {
+    clearTimeout(slowTimer);
+    if (seq === loadSeq) {
+      loading = false;
+      $('table-wrap').classList.remove('loading');
+      $('btn-refresh').disabled = false;
+      $('btn-refresh').textContent = t('refreshBtn');
+      syncSelectionUI();
+    }
   }
 }
 
@@ -365,17 +598,23 @@ function goUp() {
   load();
 }
 
-/* ---------- 上传（多文件 + 进度 + 拖拽） ---------- */
+/* ---------- 上传（多文件 + 进度 + 拖拽 + 失败重试剩余文件） ---------- */
 function uploadFiles(files) {
   if (!files || !files.length) return;
+  if (uploading) { toast(t('uploadInProgress'), 'err'); return; }
+  uploading = true;
+  retryUploadFiles = null;
+  $('btn-retry-upload').classList.add('hidden');
   const arr = [...files];
   // 顺序上传：一次一个，进度与错误都清晰
   let i = 0;
+  const finish = () => { uploading = false; };
   const next = () => {
     if (i >= arr.length) {
+      finish();
       $('up-progress').classList.add('hidden');
       $('file-input').value = '';
-      toast('上传完成：' + arr.map(f => f.name).join('、'), 'ok');
+      toast(t('uploadDone', { names: arr.map(f => f.name).join('、') }), 'ok');
       load();
       return;
     }
@@ -397,20 +636,26 @@ function uploadFiles(files) {
       $('up-pct').textContent = pct + '%';
       $('up-size').textContent = fmtSize(ev.loaded) + ' / ' + fmtSize(ev.total);
     };
+    const fail = (msg) => {
+      finish();
+      // 保留进度框并给出「重试剩余文件」，失败项本身也会重新传
+      retryUploadFiles = arr.slice(i - 1);
+      $('up-name').textContent = msg + ' · ' + t('uploadFailCount', { n: retryUploadFiles.length });
+      $('btn-retry-upload').classList.remove('hidden');
+      toast(msg, 'err');
+      $('file-input').value = '';
+      load();
+    };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         next();
       } else {
         let msg = 'HTTP ' + xhr.status;
         try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
-        $('up-progress').classList.add('hidden');
-        toast('上传失败 ' + f.name + '：' + msg, 'err');
+        fail(t('uploadFail', { name: f.name, msg }));
       }
     };
-    xhr.onerror = () => {
-      $('up-progress').classList.add('hidden');
-      toast('上传中断：' + f.name, 'err');
-    };
+    xhr.onerror = () => { fail(t('uploadAbort', { name: f.name })); };
     xhr.send(fd);
   };
   next();
@@ -419,6 +664,7 @@ function uploadFiles(files) {
 /* ---------- 文本编辑 ---------- */
 async function viewFile(name) {
   const path = joinPath(name);
+  toast(t('openingFile', { name }), '');
   try {
     const d = await call('api/read?path=' + encodeURIComponent(path));
     editingPath = path;
@@ -427,13 +673,22 @@ async function viewFile(name) {
     $('edit-info').textContent = fmtSize(d.size || 0);
     $('edit-mask').classList.remove('hidden');
     $('edit-modal').classList.remove('hidden');
+    $('edit-modal').dataset.full = '';
+    syncFullBtn();
+    toast('', '');
     $('edit-content').focus();
-  } catch (e) { toast(e.message, 'err'); }
+  } catch (e) { toast(t('readFailed', { msg: e.message }), 'err'); }
+}
+
+function syncSaveBtn() {
+  $('btn-save').textContent = t(saveBusy ? 'savingBtn' : 'saveBtn');
 }
 
 async function saveEdit() {
-  if (!editingPath) return;
+  if (!editingPath || saveBusy) return;
+  saveBusy = true;
   $('btn-save').disabled = true;
+  syncSaveBtn();
   try {
     await call('api/write', {
       method: 'POST',
@@ -442,13 +697,20 @@ async function saveEdit() {
     });
     const saved = editingPath;
     closeEdit();
-    toast('已保存 ' + saved, 'ok');
+    toast(t('savedPath', { path: saved }), 'ok');
     load();
   } catch (e) {
-    toast('保存失败：' + e.message, 'err');
+    toast(t('saveFailed', { msg: e.message }), 'err');
   } finally {
+    saveBusy = false;
     $('btn-save').disabled = false;
+    syncSaveBtn();
   }
+}
+
+function syncFullBtn() {
+  const on = $('edit-modal').dataset.full === '1';
+  $('btn-full-label').textContent = t(on ? 'fsExit' : 'fsEnter');
 }
 
 function closeEdit() {
@@ -457,24 +719,26 @@ function closeEdit() {
   $('edit-modal').classList.add('hidden');
   $('edit-modal').style.width = '';
   $('edit-modal').style.maxHeight = '';
+  $('edit-modal').dataset.full = '';
+  syncFullBtn();
 }
 
 /* ---------- 行内操作 ---------- */
 async function mkdir() {
-  const name = prompt('新目录名称：');
+  const name = prompt(t('mkdirPrompt'));
   if (!name) return;
   try {
     await call('api/mkdir', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: joinPath(name) }),
     });
-    toast('已创建目录 ' + name, 'ok');
+    toast(t('mkdirDone', { name }), 'ok');
     load();
   } catch (e) { toast(e.message, 'err'); }
 }
 
 async function newFile() {
-  const name = prompt('新文件名：');
+  const name = prompt(t('newFilePrompt'));
   if (!name) return;
   try {
     await call('api/write', {
@@ -487,27 +751,27 @@ async function newFile() {
 }
 
 async function renameFile(name) {
-  const newName = prompt('重命名为：', name);
+  const newName = prompt(t('renamePrompt'), name);
   if (!newName || newName === name) return;
   try {
     await call('api/rename', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: joinPath(name), new_name: newName }),
     });
-    toast('已重命名为 ' + newName, 'ok');
+    toast(t('renameDone', { name: newName }), 'ok');
     load();
   } catch (e) { toast(e.message, 'err'); }
 }
 
 async function deleteFile(name) {
   const path = joinPath(name);
-  if (!confirm('确定删除 ' + path + ' ？\n此操作不可恢复。')) return;
+  if (!confirm(t('deleteOneConfirm', { path }))) return;
   try {
     await call('api/delete', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path }),
     });
-    toast('已删除 ' + path, 'ok');
+    toast(t('deletedPath', { path }), 'ok');
     load();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -515,17 +779,17 @@ async function deleteFile(name) {
 async function deleteSelected() {
   if (!selected.size) return;
   const names = [...selected];
-  if (!confirm('确定删除所选的 ' + names.length + ' 项？\n\n' + names.slice(0, 10).join('\n') +
-    (names.length > 10 ? '\n…' : '') + '\n\n此操作不可恢复。')) return;
+  const list = names.slice(0, 10).join('\n') + (names.length > 10 ? '\n…' : '');
+  if (!confirm(t('deleteSelectedConfirm', { n: names.length, list }))) return;
   try {
     const d = await call('api/delete-batch', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: names.map(joinPath) }),
     });
     if (d.failed && d.failed.length) {
-      toast('已删除 ' + d.deleted.length + ' 项，失败 ' + d.failed.length + ' 项', 'err');
+      toast(t('deletePartial', { done: d.deleted.length, failed: d.failed.length }), 'err');
     } else {
-      toast('已删除 ' + d.deleted.length + ' 项', 'ok');
+      toast(t('deleteDoneCount', { n: d.deleted.length }), 'ok');
     }
     load();
   } catch (e) { toast(e.message, 'err'); }
@@ -535,24 +799,23 @@ async function deleteSelected() {
 async function transfer(move) {
   if (!selected.size) return;
   const names = [...selected];
-  const dest = prompt((move ? '移动到' : '复制到') + '目录（根内路径，如 /home）：', currentPath);
+  const dest = prompt(t(move ? 'moveToPrompt' : 'copyToPrompt'), currentPath);
   if (dest == null) return;
   try {
     const d = await call(move ? 'api/move' : 'api/copy', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: names.map(joinPath), dest: dest || '/' }),
     });
-    const verb = move ? '移动' : '复制';
     let msg, kind = 'ok';
     if (d.failed && d.failed.length) {
-      msg = verb + '完成 ' + d.done.length + ' 项，失败 ' + d.failed.length + ' 项';
+      msg = t(move ? 'movePartial' : 'copyPartial', { done: d.done.length, failed: d.failed.length });
       kind = 'err';
     } else {
-      msg = '已' + verb + ' ' + d.done.length + ' 项到 ' + dest;
+      msg = t(move ? 'moveDone' : 'copyDone', { done: d.done.length, dest: dest || '/' });
     }
     // 符号链接不跟随复制（防止顺链接读出根外文件），跳过多少必须让用户看到
     if (d.skipped && d.skipped.length) {
-      msg += '；跳过 ' + d.skipped.length + ' 个链接/特殊文件（不跟随复制）';
+      msg += t('skippedLinks', { n: d.skipped.length });
       kind = 'err';
     }
     toast(msg, kind);
@@ -571,16 +834,33 @@ function markActiveDisk() {
   });
 }
 
+function renderDisksState() {
+  const box = $('disk-list');
+  if (disksState === 'empty') {
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs-sm)">${esc(t('noDisks'))}</div>`;
+  } else if (disksState === 'error') {
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs-sm)">${esc(t('disksLoadFailed', { msg: disksErrMsg }))}</div>` +
+      `<button class="sm" data-retry-disks style="margin-top:6px">${esc(t('retry'))}</button>`;
+  }
+}
+
 async function loadDisks() {
   const box = $('disk-list');
+  const hadItems = !!box.querySelector('.disk-item');
+  if (!hadItems) {
+    box.innerHTML = `<div class="muted" style="font-size:var(--fs-sm)">${esc(t('loading'))}</div>`;
+  }
+  $('disk-side').style.opacity = '.65';
   try {
     const d = await call('api/disks');
     box.innerHTML = '';
     const disks = d.disks || [];
     if (!disks.length) {
-      box.innerHTML = '<div class="muted" style="font-size:12px">（无可用磁盘）</div>';
+      disksState = 'empty';
+      renderDisksState();
       return;
     }
+    disksState = 'loaded';
     disks.forEach(disk => {
       const item = document.createElement('div');
       item.className = 'disk-item';
@@ -602,9 +882,24 @@ async function loadDisks() {
     });
     markActiveDisk();
   } catch (e) {
-    box.innerHTML = '<div class="muted" style="font-size:12px">' + esc(e.message) + '</div>';
+    disksState = 'error';
+    disksErrMsg = e.message;
+    renderDisksState();
+  } finally {
+    $('disk-side').style.opacity = '';
   }
 }
+
+// 语言切换：重绘动态列表、状态与按钮（静态文本由共享脚本处理）
+document.addEventListener('mpi18n:change', () => {
+  document.documentElement.style.setProperty('--drop-text', '"' + t('dropHint').replace(/"/g, '') + '"');
+  renderCrumbs();
+  renderRows();
+  renderDisksState();
+  if (loading) $('btn-refresh').textContent = t('refreshingBtn');
+  syncFullBtn();
+  syncSaveBtn();
+});
 
 /* ---------- 事件绑定（事件委托，杜绝 onclick 字符串拼接） ---------- */
 $('tbody').addEventListener('click', (ev) => {
@@ -657,9 +952,17 @@ $('check-all').addEventListener('change', (ev) => {
   syncSelectionUI();
 });
 
+$('disk-list').addEventListener('click', (e) => {
+  if (e.target.closest('[data-retry-disks]')) loadDisks();
+});
+
 $('q').addEventListener('input', renderRows);
 $('btn-up').addEventListener('click', goUp);
 $('btn-refresh').addEventListener('click', () => { load(); loadDisks(); });
+$('btn-retry-load').addEventListener('click', load);
+$('btn-retry-upload').addEventListener('click', () => {
+  if (retryUploadFiles && retryUploadFiles.length) uploadFiles(retryUploadFiles);
+});
 $('btn-mkdir').addEventListener('click', mkdir);
 $('btn-newfile').addEventListener('click', newFile);
 $('btn-del').addEventListener('click', deleteSelected);
@@ -677,20 +980,24 @@ $('btn-full').addEventListener('click', () => {
   const on = m.dataset.full === '1';
   if (on) {
     m.style.width = ''; m.style.maxHeight = ''; m.dataset.full = '';
-    $('btn-full').textContent = '⛶ 全屏';
   } else {
     m.style.width = '98vw'; m.style.maxHeight = '96vh'; m.dataset.full = '1';
-    $('btn-full').textContent = '⛶ 退出全屏';
   }
+  syncFullBtn();
 });
 
-// Ctrl+S 保存
+// Ctrl+S 保存；非输入状态按 Backspace 返回上级目录
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 's' && editingPath) {
     e.preventDefault();
     saveEdit();
   }
   if (e.key === 'Escape' && editingPath) closeEdit();
+  const tag = (e.target && e.target.tagName) || '';
+  if (e.key === 'Backspace' && !editingPath && !/INPUT|TEXTAREA|SELECT/.test(tag)) {
+    e.preventDefault();
+    goUp();
+  }
 });
 
 // 拖拽上传
@@ -716,6 +1023,9 @@ window.addEventListener('drop', (e) => {
 });
 
 /* ---------- 启动 ---------- */
+document.documentElement.style.setProperty('--drop-text', '"' + t('dropHint').replace(/"/g, '') + '"');
+syncFullBtn();
+syncSaveBtn();
 load();
 loadDisks();
 </script>

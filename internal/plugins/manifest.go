@@ -62,22 +62,25 @@ func validCommand(cmd string) bool {
 
 // Manifest 是插件元信息文件 manifest.yaml 的结构。
 type Manifest struct {
-	Name        string   `yaml:"name"`
-	Title       string   `yaml:"title"`
-	Version     string   `yaml:"version"`
-	Author      string   `yaml:"author"`
-	Description string   `yaml:"description"`
-	Language    string   `yaml:"language"`
-	Bind        string   `yaml:"bind"`    // 默认 127.0.0.1
-	Command     string   `yaml:"command"` // 相对插件目录的可执行入口，如 bin/file-manager
-	Args        []string `yaml:"args"`
-	Keepalive   bool     `yaml:"keepalive"` // 安装时默认保活
-	Auth        string   `yaml:"auth"`      // "" = 需面板登录；"none" = 免面板登录（插件自鉴权，如 MCP /mcp 端点）
-	Menus       []Menu   `yaml:"menus"`
+	Name          string   `yaml:"name"`
+	Title         string   `yaml:"title"`
+	TitleEn       string   `yaml:"title_en"` // 英文标题（可选；面板语言为英文时优先展示）
+	Version       string   `yaml:"version"`
+	Author        string   `yaml:"author"`
+	Description   string   `yaml:"description"`
+	DescriptionEn string   `yaml:"description_en"` // 英文描述（可选）
+	Language      string   `yaml:"language"`
+	Bind          string   `yaml:"bind"`    // 默认 127.0.0.1
+	Command       string   `yaml:"command"` // 相对插件目录的可执行入口，如 bin/file-manager
+	Args          []string `yaml:"args"`
+	Keepalive     bool     `yaml:"keepalive"` // 安装时默认保活
+	Auth          string   `yaml:"auth"`      // "" = 需面板登录；"none" = 免面板登录（插件自鉴权，如 MCP /mcp 端点）
+	Menus         []Menu   `yaml:"menus"`
 }
 
 type Menu struct {
 	Title   string `yaml:"title" json:"title"`
+	TitleEn string `yaml:"title_en" json:"title_en,omitempty"` // 英文菜单名（可选）
 	Icon    string `yaml:"icon" json:"icon"`
 	Path    string `yaml:"path" json:"path"`       // 插件侧路由，如 /
 	Section string `yaml:"section" json:"section"` // 侧边栏分组，如 tools / system

@@ -131,6 +131,36 @@ func TestSessions(t *testing.T) {
 	}
 }
 
+// TestRevokeOtherSessionsIncludingAPI 守住「改密/强制下线必须连 API 会话一起吊销」：
+// mcp-agent 这类客户端持有 api:true 的会话，如果口令轮换后它仍然有效，
+// 等于泄露的凭据永远无法收回。
+func TestRevokeOtherSessionsIncludingAPI(t *testing.T) {
+	d := openTestDB(t)
+	defer d.Close()
+
+	if err := d.CreateSession(Session{TokenHash: "web", JTI: "web1", Username: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CreateSession(Session{TokenHash: "api", JTI: "api1", Username: "admin", API: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 登录互踢语义不变：API 会话不参与。
+	if n, err := d.RevokeOtherSessions("admin", "web1"); err != nil || n != 0 {
+		t.Fatalf("RevokeOtherSessions = %d, %v；API 会话不应被登录互踢", n, err)
+	}
+	// 改密/全部下线语义：API 会话也必须吊销。
+	if n, err := d.RevokeOtherSessionsIncludingAPI("admin", "web1"); err != nil || n != 1 {
+		t.Fatalf("RevokeOtherSessionsIncludingAPI = %d, %v；期望吊销 1 个 API 会话", n, err)
+	}
+	if s, _ := d.GetSessionByTokenHash("api"); !s.Revoked {
+		t.Fatal("API 会话在改密后仍然有效")
+	}
+	if s, _ := d.GetSessionByTokenHash("web"); s.Revoked {
+		t.Fatal("当前会话不应被吊销")
+	}
+}
+
 func TestBackupFallbackAndTmpCleanup(t *testing.T) {
 	home := t.TempDir()
 	d, err := Open(home)

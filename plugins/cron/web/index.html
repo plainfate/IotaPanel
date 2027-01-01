@@ -8,123 +8,307 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>定时任务</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title data-i18n="pageTitle">定时任务</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
+<script src="/js/panel-theme.js"></script>
+<script>
+window.PLUGIN_I18N = {
+  'zh-CN': {
+    pageTitle: '定时任务',
+    heading: '⏰ 定时任务',
+    sub: '用面板管理系统的 crontab。面板会记住哪些是它建的，你手工加的任务不会被改动。',
+    checkingCron: '检查中…',
+    refresh: '刷新',
+    refreshing: '刷新中…',
+    btnAdd: '＋ 新建任务',
+    loadingTasks: '正在读取系统任务…',
+    recentRuns: '最近执行记录',
+    logsPlaceholder: '（点「刷新」读取系统 cron 日志）',
+    editHint: '先选个频率，下面的时间会自动换算；不确定就选「自定义」直接写 cron 表达式。',
+    labelPreset: '运行频率',
+    presetMinutes: '每 N 分钟',
+    presetHourly: '每小时的第 N 分钟',
+    presetDaily: '每天固定时间',
+    presetWeekly: '每周固定时间',
+    presetMonthly: '每月固定日期',
+    presetCustom: '自定义（cron 表达式）',
+    labelEvery: '每隔几分钟（1-59）',
+    labelHourMin: '每小时的第几分钟（0-59）',
+    labelClock: '时间（时:分）',
+    labelWeekday: '星期几',
+    wd1: '周一', wd2: '周二', wd3: '周三', wd4: '周四', wd5: '周五', wd6: '周六', wd0: '周日',
+    labelMonthday: '每月几号（1-28 更稳妥）',
+    labelExpr: 'cron 表达式（分 时 日 月 周）',
+    exprPh: '例如：*/10 * * * *',
+    exprHint: '也可以写 @daily、@hourly、@weekly、@monthly、@yearly、@reboot',
+    previewEmpty: '填写后这里会显示「多久跑一次」和「下次运行时间」。',
+    labelCommand: '要执行的命令',
+    cmdPh: '例如：/usr/local/bin/backup.sh >> /var/log/backup.log 2>&1',
+    cmdHint: '按 shell 语法执行；长期运行请自己重定向输出到文件。',
+    labelComment: '备注（可选，方便自己认）',
+    commentPh: '例如：每晚备份数据库',
+    cancel: '取消',
+    save: '保存',
+    saving: '保存中…',
+    runResultTitle: '运行结果',
+    gotIt: '知道了',
+    cronUnavailable: '系统 cron 不可用',
+    cronAvailable: '系统 cron 可用',
+    timezonePill: '时区 {tz}',
+    statsSummary: '共 {total} 条 · 面板管理 {managed} · 手工 {external}',
+    statsDisabledPart: ' · 停用 {n}',
+    noCronLine: '这台机器上没有可用的 cron。',
+    loadFailedPrefix: '读取失败：',
+    loadFailedHint: '点下方按钮或右上角「刷新」重试。',
+    retry: '重试',
+    emptyTasks1: '还没有任何定时任务。',
+    emptyTasks2: '点右上角「＋ 新建任务」，选个频率、填条命令就行（例如每天 3 点备份）。',
+    emptyManaged: '面板还没建过任务。',
+    externalNote: '以下条目来自系统里其它地方（手工编辑、其它工具），面板只读展示，不会改动它们：',
+    runOnce: '运行一次',
+    edit: '编辑',
+    del: '删除',
+    readonly: '只读',
+    toggleOff: '点击停用',
+    toggleOn: '点击启用',
+    nextRunText: '下次：{time}',
+    commentText: '备注：{comment}',
+    clickCopyCmd: '点击复制命令',
+    enabledToast: '已启用',
+    disabledToast: '已停用（随时可以再打开）',
+    deleteConfirmManaged: '确定删除这条任务吗？\n\n{human}\n{command}\n\n（会先自动备份旧内容，改错了能找回）',
+    deleteConfirmExternal: '确定删除这条任务吗？\n\n{human}\n{command}\n（这是手工条目，删除会影响别处添加的任务）',
+    deletedToast: '已删除',
+    runStarting: '运行中…',
+    runningMeta: '正在执行命令，请稍候…',
+    runningOutput: '命令正在运行（最长等待 30 秒，超时会自动终止），结果出来后会显示在这里。',
+    runSuccessMeta: '执行成功 · 耗时 {ms} ms',
+    runTimeoutMeta: '执行超时（超过 30 秒已终止）',
+    runFailed: '执行失败',
+    runFailMeta: '{error} · 耗时 {ms} ms',
+    noOutput: '（这条命令没有输出）',
+    previewInvalidPrefix: '这个时间写法有问题：',
+    previewValidHtml: '将按 <code>{expr}</code> 运行 → <b>{human}</b>',
+    previewNextHtml: '<br>下次运行：<b>{next}</b>',
+    previewNoNextHtml: '<br><span class="warn">这个写法没有「下次运行时间」（例如开机运行）</span>',
+    previewCheckFailed: '无法校验：{msg}',
+    editTaskTitle: '编辑任务',
+    newTaskTitle: '新建任务',
+    commandRequired: '命令不能为空',
+    savedToast: '已保存',
+    addedToast: '已添加，系统会按设定时间自动运行',
+    loadingShort: '加载中…',
+    noLogs: '暂无记录',
+    logsReadFailed: '读取失败：{msg}',
+    scheduleRequired: 'cron 表达式不能为空'
+  },
+  en: {
+    pageTitle: 'Scheduled Tasks',
+    heading: '⏰ Scheduled Tasks',
+    sub: 'Manage system crontab with the panel. Panel-created jobs are tracked separately; your manual entries are never touched.',
+    checkingCron: 'Checking…',
+    refresh: 'Refresh',
+    refreshing: 'Refreshing…',
+    btnAdd: '＋ New task',
+    loadingTasks: 'Reading system tasks…',
+    recentRuns: 'Recent runs',
+    logsPlaceholder: '(Click "Refresh" to read system cron logs)',
+    editHint: 'Pick a frequency first and the schedule is calculated automatically. Choose "Custom" to enter a raw cron expression.',
+    labelPreset: 'Frequency',
+    presetMinutes: 'Every N minutes',
+    presetHourly: 'At minute N of every hour',
+    presetDaily: 'Every day at a fixed time',
+    presetWeekly: 'Every week at a fixed time',
+    presetMonthly: 'Every month on a fixed day',
+    presetCustom: 'Custom (cron expression)',
+    labelEvery: 'Every how many minutes (1-59)',
+    labelHourMin: 'Which minute of the hour (0-59)',
+    labelClock: 'Time (HH:MM)',
+    labelWeekday: 'Day of week',
+    wd1: 'Mon', wd2: 'Tue', wd3: 'Wed', wd4: 'Thu', wd5: 'Fri', wd6: 'Sat', wd0: 'Sun',
+    labelMonthday: 'Day of month (1-28 is safer)',
+    labelExpr: 'cron expression (min hour day month weekday)',
+    exprPh: 'Example: */10 * * * *',
+    exprHint: 'You can also use @daily, @hourly, @weekly, @monthly, @yearly, @reboot',
+    previewEmpty: 'Enter a schedule to see how often it runs and when it runs next.',
+    labelCommand: 'Command to run',
+    cmdPh: 'Example: /usr/local/bin/backup.sh >> /var/log/backup.log 2>&1',
+    cmdHint: 'Runs via shell. For long-running jobs, redirect output to a file yourself.',
+    labelComment: 'Note (optional, helps you recognize it)',
+    commentPh: 'Example: nightly database backup',
+    cancel: 'Cancel',
+    save: 'Save',
+    saving: 'Saving…',
+    runResultTitle: 'Run result',
+    gotIt: 'Got it',
+    cronUnavailable: 'System cron unavailable',
+    cronAvailable: 'System cron available',
+    timezonePill: 'Timezone {tz}',
+    statsSummary: '{total} total · {managed} panel-managed · {external} manual',
+    statsDisabledPart: ' · {n} disabled',
+    noCronLine: 'No usable cron service was found on this machine.',
+    loadFailedPrefix: 'Load failed: ',
+    loadFailedHint: 'Click the button below or "Refresh" in the top-right corner to retry.',
+    retry: 'Retry',
+    emptyTasks1: 'No scheduled tasks yet.',
+    emptyTasks2: 'Click "＋ New task" in the top-right corner, pick a frequency and enter a command (for example, daily backup at 3 AM).',
+    emptyManaged: 'No panel-managed tasks yet.',
+    externalNote: 'The following entries come from elsewhere on the system (manual edits or other tools). They are read-only here and will not be modified by the panel:',
+    runOnce: 'Run once',
+    edit: 'Edit',
+    del: 'Delete',
+    readonly: 'Read-only',
+    toggleOff: 'Click to disable',
+    toggleOn: 'Click to enable',
+    nextRunText: 'Next: {time}',
+    commentText: 'Note: {comment}',
+    clickCopyCmd: 'Click to copy command',
+    enabledToast: 'Enabled',
+    disabledToast: 'Disabled (you can turn it back on anytime)',
+    deleteConfirmManaged: 'Delete this task?\n\n{human}\n{command}\n\n(The old crontab is backed up first, so mistakes can be recovered.)',
+    deleteConfirmExternal: 'Delete this task?\n\n{human}\n{command}\n(This is a manual entry; deleting it affects tasks added elsewhere.)',
+    deletedToast: 'Deleted',
+    runStarting: 'Running…',
+    runningMeta: 'Running command, please wait…',
+    runningOutput: 'The command is running (up to 30 seconds before timeout). Output will appear here.',
+    runSuccessMeta: 'Succeeded · {ms} ms',
+    runTimeoutMeta: 'Timed out (terminated after 30 seconds)',
+    runFailed: 'Execution failed',
+    runFailMeta: '{error} · {ms} ms',
+    noOutput: '(This command produced no output)',
+    previewInvalidPrefix: 'Invalid schedule: ',
+    previewValidHtml: 'Runs <code>{expr}</code> → <b>{human}</b>',
+    previewNextHtml: '<br>Next run: <b>{next}</b>',
+    previewNoNextHtml: '<br><span class="warn">This schedule has no next run time (for example, @reboot).</span>',
+    previewCheckFailed: 'Could not validate: {msg}',
+    editTaskTitle: 'Edit task',
+    newTaskTitle: 'New task',
+    commandRequired: 'Command cannot be empty',
+    savedToast: 'Saved',
+    addedToast: 'Added. It will run automatically on schedule.',
+    loadingShort: 'Loading…',
+    noLogs: 'No records yet',
+    logsReadFailed: 'Load failed: {msg}',
+    scheduleRequired: 'Cron expression cannot be empty'
+  }
+};
+</script>
+<script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-plugin-ui.js"></script>
 <style>
-  /* 与面板主体同一套莫奈配色：iframe 读不到父页面变量，所以把四套色板原样搬过来，
-     再由脚本按 localStorage 里的 mp-theme 选中（同源，可直接读）。 */
-  :root {
-    --bg: #f6f4ef; --bg-2: #efece3; --panel: #ffffff; --panel-2: #f1f2ec;
-    --border: #e3ddd0; --text: #3d3a33; --muted: #8b8678;
-    --accent: #7d9b76; --accent-hi: #5e7f58; --accent-soft: rgba(125,155,118,.13);
-    --ok: #7fa05e; --warn: #d9a441; --danger: #c2715f;
-    --radius: 12px; --shadow: 0 6px 24px rgba(92,82,60,.09);
-  }
-  body[data-theme="ocean"] {
-    --bg: #f2f5f7; --bg-2: #e9eef2; --panel-2: #eef3f6; --border: #dde4e9;
-    --text: #33393f; --muted: #7e8a94;
-    --accent: #7d9db5; --accent-hi: #5b7f99; --accent-soft: rgba(125,157,181,.13);
-    --ok: #6f9a8e; --warn: #cfa94b; --danger: #b9796b;
-    --shadow: 0 6px 24px rgba(60,74,88,.09);
-  }
-  body[data-theme="rose"] {
-    --bg: #faf5f2; --bg-2: #f4ebe6; --panel-2: #f8f0ec; --border: #e8dcd5;
-    --text: #443a36; --muted: #9a847c;
-    --accent: #b5737a; --accent-hi: #94555c; --accent-soft: rgba(181,115,122,.13);
-    --ok: #8fa06b; --warn: #d9a441; --danger: #c46a5a;
-    --shadow: 0 6px 24px rgba(110,70,60,.09);
-  }
-  body[data-theme="lilac"] {
-    --bg: #f6f4f9; --bg-2: #eeebf3; --panel-2: #f3f0f8; --border: #e3deec;
-    --text: #3b3745; --muted: #8b839a;
-    --accent: #8d7ba8; --accent-hi: #6d5c8c; --accent-soft: rgba(141,123,168,.13);
-    --ok: #7a9b7a; --warn: #d5a24e; --danger: #bd7a70;
-    --shadow: 0 6px 24px rgba(70,60,92,.09);
-  }
+  /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
+     这里只写本页布局，不再自带色板。 */
 
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 20px 22px 40px; background: var(--bg); color: var(--text);
-    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
-  h1 { font-size: 19px; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; color: var(--text); }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  html, body { max-width: 100%; overflow-x: hidden; }
+  body { margin: 0; padding: var(--space-5) var(--space-5) 40px; background: var(--bg); color: var(--text);
+    font-family: var(--font-sans); font-size: var(--fs-md); line-height: var(--line); }
+  h1 { font-size: var(--fs-xl); margin: 0 0 6px; display: flex; align-items: center; gap: var(--space-2); color: var(--text); }
+  .sub { color: var(--muted); font-size: var(--fs-base); margin-bottom: var(--space-4); }
   .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-  .pill { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px;
-    color: var(--muted); background: var(--panel); }
-  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--accent-soft); }
-  .pill.err { color: var(--danger); border-color: var(--danger); background: rgba(194,113,95,.10); }
-  .btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 9px;
-    padding: 7px 13px; font-size: 13px; cursor: pointer; transition: .15s; }
-  .btn:hover { border-color: var(--accent); color: var(--accent-hi); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .btn.primary:hover { background: var(--accent-hi); color: #fff; }
-  .btn.danger { color: var(--danger); border-color: rgba(194,113,95,.45); background: var(--panel); }
-  .btn.danger:hover { background: rgba(194,113,95,.10); border-color: var(--danger); color: var(--danger); }
-  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .pill { border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 3px 10px; font-size: var(--fs-sm);
+    color: var(--muted); background: var(--panel); max-width: 100%; overflow-wrap: anywhere; }
+  .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+  .pill.err { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+  .btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: var(--radius-sm);
+    padding: 7px 13px; min-height: 38px; font-size: var(--fs-base); cursor: pointer; touch-action: manipulation;
+    user-select: none; transition: var(--transition); }
+  .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-hi); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hi); color: var(--on-accent); }
+  .btn.danger { color: var(--danger); border-color: var(--danger); background: var(--panel); }
+  .btn.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+  .btn.sm { padding: 4px 9px; min-height: 32px; font-size: var(--fs-sm); }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow); }
-  .task { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: start;
-    padding: 12px 0; border-bottom: 1px dashed var(--border); }
+    padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); box-shadow: var(--shadow); transition: opacity .15s; }
+  .card.loading { opacity: .65; }
+  .task { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+    padding: var(--space-3) 0; border-bottom: 1px dashed var(--border); }
   .task:last-child { border-bottom: none; }
-  .task .human { font-weight: 600; font-size: 14.5px; color: var(--text); }
-  .task .meta { color: var(--muted); font-size: 12.5px; margin-top: 4px; display: flex; gap: 14px; flex-wrap: wrap; }
-  .task code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
-    background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 7px;
+  .task .human { font-weight: 600; font-size: var(--fs-md); color: var(--text); overflow-wrap: anywhere; }
+  .task .meta { color: var(--muted); font-size: var(--fs-sm); margin-top: var(--space-1); display: flex; gap: 14px; flex-wrap: wrap; }
+  .task code { font-family: var(--font-mono); font-size: var(--fs-sm); max-width: 100%; display: inline-block;
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px;
     color: var(--text); word-break: break-all; }
   .task .ops { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-  .switch { position: relative; display: inline-block; width: 38px; height: 21px; margin-top: 2px; }
+  .switch { position: relative; display: inline-block; width: 40px; height: 22px; margin-top: 2px; }
   .switch input { opacity: 0; width: 0; height: 0; }
-  .slider { position: absolute; inset: 0; background: #cdc7b8; border-radius: 999px; cursor: pointer; transition: .15s; }
-  .slider:before { content: ""; position: absolute; height: 15px; width: 15px; left: 3px; top: 3px;
-    background: #fff; border-radius: 50%; transition: .15s; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .slider { position: absolute; inset: 0; background: var(--border); border-radius: var(--radius-pill); cursor: pointer; transition: var(--transition); }
+  .slider:before { content: ""; position: absolute; height: 16px; width: 16px; left: 3px; top: 3px;
+    background: var(--panel); border-radius: 50%; transition: var(--transition); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
   .switch input:checked + .slider { background: var(--ok); }
-  .switch input:checked + .slider:before { transform: translateX(17px); }
+  .switch input:checked + .slider:before { transform: translateX(18px); }
+  .switch input:disabled + .slider { opacity: .5; cursor: wait; }
   .disabled .human, .disabled code { opacity: .55; }
-  .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.9; }
-  .mask { position: fixed; inset: 0; background: rgba(61,58,51,.35); display: none;
-    align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: var(--line); }
+  .mask { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: var(--space-5); }
   .mask.show { display: flex; }
-  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%;
-    max-width: 620px; max-height: 88vh; overflow: auto; padding: 20px 22px; box-shadow: var(--shadow); }
-  .modal h2 { font-size: 16px; margin: 0 0 4px; color: var(--text); }
-  .modal .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 16px; line-height: 1.7; }
-  .field { margin-bottom: 14px; }
-  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); width: 100%;
+    max-width: 620px; max-height: 88vh; max-height: 88dvh; overflow: auto; padding: var(--space-5); box-shadow: var(--shadow); }
+  .modal h2 { font-size: var(--fs-lg); margin: 0 0 4px; color: var(--text); }
+  .modal .hint { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--space-4); line-height: var(--line); }
+  .field { margin-bottom: var(--space-3); min-width: 0; }
+  .field label { display: block; font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; }
   .field input[type=text], .field input[type=number], .field input[type=time], .field select, .field textarea {
     width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--border);
-    border-radius: 9px; padding: 9px 11px; font-size: 13.5px; font-family: inherit; outline: none; }
+    border-radius: var(--radius-sm); padding: 9px 11px; min-height: 40px; font-size: var(--fs-base); font-family: inherit; outline: none; }
   .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .field textarea { font-family: ui-monospace, Menlo, monospace; resize: vertical; min-height: 62px; }
+  .field textarea { font-family: var(--font-mono); resize: vertical; min-height: 62px; }
   .row { display: flex; gap: 10px; }
-  .row > * { flex: 1; }
-  .preview { background: var(--accent-soft); border: 1px dashed var(--accent); border-radius: 9px;
-    padding: 10px 12px; font-size: 13px; margin-bottom: 14px; line-height: 1.7; color: var(--text); }
-  .preview code { background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
+  .row > * { flex: 1; min-width: 0; }
+  .preview { background: var(--accent-soft); border: 1px dashed var(--accent); border-radius: var(--radius-sm);
+    padding: 10px 12px; font-size: var(--fs-base); margin-bottom: var(--space-3); line-height: var(--line); color: var(--text);
+    overflow-wrap: anywhere; }
+  .preview code { background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; word-break: break-all; }
   .preview .warn { color: var(--warn); }
   .preview .bad { color: var(--danger); }
-  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-  pre.out { background: var(--bg-2); border: 1px solid var(--border); border-radius: 9px; padding: 12px;
-    font-size: 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+  .modal-foot { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: 6px; }
+  pre.out { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3);
+    font-size: var(--fs-sm); max-height: 320px; max-width: 100%; overflow: auto; white-space: pre-wrap; word-break: break-all;
     margin: 0; color: var(--text); }
   #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--text);
-    color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0;
-    transition: .2s; pointer-events: none; z-index: 60; box-shadow: var(--shadow); }
+    color: var(--panel); padding: 10px 16px; border-radius: 10px; font-size: var(--fs-base); opacity: 0;
+    transition: .2s; pointer-events: none; z-index: 60; box-shadow: var(--shadow); max-width: 88vw; text-align: center; }
   #toast.show { opacity: .95; }
   #toast.err { background: var(--danger); }
+
+  /* 手机：减少留白，操作按钮换到内容下方，避免横向溢出，触控目标不小于 38px */
+  @media (max-width: 720px) {
+    body { padding: var(--space-3) var(--space-3) calc(var(--space-6) + env(safe-area-inset-bottom, 0px)); }
+    .task { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; }
+    .task .ops { grid-column: 2; justify-content: flex-start; }
+    .task .btn.sm { min-height: 38px; padding: 6px 11px; }
+    .switch { width: 44px; height: 24px; margin-top: 8px; }
+    .switch .slider:before { width: 18px; height: 18px; }
+    .switch input:checked + .slider:before { transform: translateX(20px); }
+    .row { flex-direction: column; gap: 0; }
+    .mask { padding: var(--space-2); }
+    .modal { padding: var(--space-4); max-height: 92dvh; }
+    .field input[type=text], .field input[type=number], .field input[type=time], .field select, .field textarea {
+      font-size: 16px; min-height: 42px;
+    }
+    .modal-foot .btn { flex: 1; min-height: 42px; }
+    .bar { gap: var(--space-2); }
+    .bar .btn { min-height: 40px; }
+    #btn-add { flex: 1 1 auto; }
+  }
 </style>
 </head>
 <body>
 
-<h1>⏰ 定时任务</h1>
-<div class="sub">用面板管理系统的 crontab。面板会记住哪些是它建的，你手工加的任务不会被改动。</div>
+<h1 data-i18n="heading">⏰ 定时任务</h1>
+<div class="sub" data-i18n="sub">用面板管理系统的 crontab。面板会记住哪些是它建的，你手工加的任务不会被改动。</div>
 
 <div class="bar">
   <span class="pill" id="pill-cron">检查中…</span>
-  <span class="pill" id="pill-tz"></span>
-  <span class="pill" id="pill-stats"></span>
+  <span class="pill" id="pill-tz" hidden></span>
+  <span class="pill" id="pill-stats" hidden></span>
   <span style="flex:1"></span>
-  <button class="btn" id="btn-refresh">刷新</button>
-  <button class="btn primary" id="btn-add">＋ 新建任务</button>
+  <button class="btn" id="btn-refresh" data-i18n="refresh">刷新</button>
+  <button class="btn primary" id="btn-add" data-i18n="btnAdd">＋ 新建任务</button>
 </div>
 
 <div class="card" id="list-card">
@@ -132,95 +316,95 @@
 </div>
 
 <div class="card" id="logs-card">
-  <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-    <b style="font-size:14px">最近执行记录</b>
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+    <b style="font-size:var(--fs-md)" data-i18n="recentRuns">最近执行记录</b>
     <span class="pill" id="log-source" hidden></span>
     <span style="flex:1"></span>
-    <button class="btn sm" id="btn-log-refresh">刷新</button>
+    <button class="btn sm" id="btn-log-refresh" data-i18n="refresh">刷新</button>
   </div>
   <pre class="out" id="logs">（点「刷新」读取系统 cron 日志）</pre>
 </div>
 
 <!-- 新建/编辑弹窗 -->
 <div class="mask" id="edit-mask">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-title">
     <h2 id="edit-title">新建任务</h2>
-    <div class="hint">先选个频率，下面的时间会自动换算；不确定就选「自定义」直接写 cron 表达式。</div>
+    <div class="hint" data-i18n="editHint">先选个频率，下面的时间会自动换算；不确定就选「自定义」直接写 cron 表达式。</div>
 
     <div class="field">
-      <label for="preset">运行频率</label>
+      <label for="preset" data-i18n="labelPreset">运行频率</label>
       <select id="preset">
-        <option value="minutes">每 N 分钟</option>
-        <option value="hourly">每小时的第 N 分钟</option>
-        <option value="daily">每天固定时间</option>
-        <option value="weekly">每周固定时间</option>
-        <option value="monthly">每月固定日期</option>
-        <option value="custom">自定义（cron 表达式）</option>
+        <option value="minutes" data-i18n="presetMinutes">每 N 分钟</option>
+        <option value="hourly" data-i18n="presetHourly">每小时的第 N 分钟</option>
+        <option value="daily" data-i18n="presetDaily">每天固定时间</option>
+        <option value="weekly" data-i18n="presetWeekly">每周固定时间</option>
+        <option value="monthly" data-i18n="presetMonthly">每月固定日期</option>
+        <option value="custom" data-i18n="presetCustom">自定义（cron 表达式）</option>
       </select>
     </div>
 
     <div class="field" id="f-minutes" hidden>
-      <label for="every">每隔几分钟（1-59）</label>
+      <label for="every" data-i18n="labelEvery">每隔几分钟（1-59）</label>
       <input type="number" id="every" min="1" max="59" value="5">
     </div>
 
     <div class="field" id="f-hourly" hidden>
-      <label for="hour-min">每小时的第几分钟（0-59）</label>
+      <label for="hour-min" data-i18n="labelHourMin">每小时的第几分钟（0-59）</label>
       <input type="number" id="hour-min" min="0" max="59" value="0">
     </div>
 
     <div class="row" id="f-clock" hidden>
       <div class="field">
-        <label for="clock">时间（时:分）</label>
+        <label for="clock" data-i18n="labelClock">时间（时:分）</label>
         <input type="time" id="clock" value="03:00">
       </div>
       <div class="field" id="f-weekday" hidden>
-        <label for="weekday">星期几</label>
+        <label for="weekday" data-i18n="labelWeekday">星期几</label>
         <select id="weekday">
-          <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
-          <option value="4">周四</option><option value="5">周五</option><option value="6">周六</option>
-          <option value="0">周日</option>
+          <option value="1" data-i18n="wd1">周一</option><option value="2" data-i18n="wd2">周二</option><option value="3" data-i18n="wd3">周三</option>
+          <option value="4" data-i18n="wd4">周四</option><option value="5" data-i18n="wd5">周五</option><option value="6" data-i18n="wd6">周六</option>
+          <option value="0" data-i18n="wd0">周日</option>
         </select>
       </div>
       <div class="field" id="f-monthday" hidden>
-        <label for="monthday">每月几号（1-28 更稳妥）</label>
+        <label for="monthday" data-i18n="labelMonthday">每月几号（1-28 更稳妥）</label>
         <input type="number" id="monthday" min="1" max="31" value="1">
       </div>
     </div>
 
     <div class="field" id="f-custom" hidden>
-      <label for="expr">cron 表达式（分 时 日 月 周）</label>
-      <input type="text" id="expr" placeholder="例如：*/10 * * * *">
-      <div class="hint" style="margin-top:6px">也可以写 @daily、@hourly、@weekly、@monthly、@yearly、@reboot</div>
+      <label for="expr" data-i18n="labelExpr">cron 表达式（分 时 日 月 周）</label>
+      <input type="text" id="expr" placeholder="例如：*/10 * * * *" data-i18n-ph="exprPh">
+      <div class="hint" style="margin-top:6px" data-i18n="exprHint">也可以写 @daily、@hourly、@weekly、@monthly、@yearly、@reboot</div>
     </div>
 
     <div class="preview" id="preview">填写后这里会显示「多久跑一次」和「下次运行时间」。</div>
 
     <div class="field">
-      <label for="command">要执行的命令</label>
-      <textarea id="command" placeholder="例如：/usr/local/bin/backup.sh >> /var/log/backup.log 2>&1"></textarea>
-      <div class="hint" style="margin-top:6px">按 shell 语法执行；长期运行请自己重定向输出到文件。</div>
+      <label for="command" data-i18n="labelCommand">要执行的命令</label>
+      <textarea id="command" placeholder="例如：/usr/local/bin/backup.sh >> /var/log/backup.log 2>&1" data-i18n-ph="cmdPh"></textarea>
+      <div class="hint" style="margin-top:6px" data-i18n="cmdHint">按 shell 语法执行；长期运行请自己重定向输出到文件。</div>
     </div>
 
     <div class="field">
-      <label for="comment">备注（可选，方便自己认）</label>
-      <input type="text" id="comment" placeholder="例如：每晚备份数据库">
+      <label for="comment" data-i18n="labelComment">备注（可选，方便自己认）</label>
+      <input type="text" id="comment" placeholder="例如：每晚备份数据库" data-i18n-ph="commentPh">
     </div>
 
     <div class="modal-foot">
-      <button class="btn" id="btn-cancel">取消</button>
-      <button class="btn primary" id="btn-save">保存</button>
+      <button class="btn" id="btn-cancel" data-i18n="cancel">取消</button>
+      <button class="btn primary" id="btn-save" data-i18n="save">保存</button>
     </div>
   </div>
 </div>
 
 <!-- 运行结果弹窗 -->
 <div class="mask" id="run-mask">
-  <div class="modal">
-    <h2>运行结果</h2>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="run-result-title">
+    <h2 id="run-result-title" data-i18n="runResultTitle">运行结果</h2>
     <div class="hint" id="run-meta"></div>
-    <pre class="out" id="run-out"></pre>
-    <div class="modal-foot"><button class="btn primary" id="btn-run-close">知道了</button></div>
+    <pre class="out" id="run-out" data-copy=""></pre>
+    <div class="modal-foot"><button class="btn primary" id="btn-run-close" data-i18n="gotIt">知道了</button></div>
   </div>
 </div>
 
@@ -228,14 +412,22 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
+const t = (key, vars) => (window.MPI18N ? MPI18N.t(key, vars) : key);
 
-// 与面板主体保持一致的主题（同源，可直接读 localStorage）
-(function initTheme() {
-  const t = localStorage.getItem('mp-theme') || 'sage';
-  document.body.dataset.theme = ['sage','ocean','rose','lilac'].includes(t) ? t : 'sage';
-})();
+// 主题由共享的 /js/panel-theme.js 维护（<html data-theme data-mode>），页面不再自己读 localStorage。
 let entries = [];
 let editingId = null;
+let viewState = 'loading';      // loading / unsupported / error / ready：用于语言切换时重绘非列表态
+let cronAvailable = null;       // null=检查中，true/false
+let lastInfo = null;            // 最近一次 api/entries 返回的摘要信息
+let viewErrorMsg = '';          // 列表加载失败原因
+let unsupportedReason = '';     // 系统无 cron 的服务端原因
+let logsState = 'idle';         // idle / loading / loaded / error
+let lastLogsText = '';          // 日志区最近内容（语言切换时恢复，避免被静态替换清空）
+let lastLogsErrMsg = '';        // 日志读取失败原因（语言切换时用新语言重新拼接）
+let saveBusy = false;
+let runSeq = 0;
+let previewSeq = 0;
 
 // 空值标签直接隐藏，避免界面上出现两个「空胶囊」
 function setPill(id, text) {
@@ -267,40 +459,83 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+function renderPills() {
+  const pill = $('#pill-cron');
+  if (cronAvailable === null) {
+    pill.textContent = t('checkingCron');
+    pill.className = 'pill';
+    return;
+  }
+  if (cronAvailable === false) {
+    pill.textContent = t('cronUnavailable');
+    pill.className = 'pill err';
+    return;
+  }
+  pill.textContent = t('cronAvailable');
+  pill.className = 'pill ok';
+  if (!lastInfo) return;
+  setPill('#pill-tz', lastInfo.timezone ? t('timezonePill', { tz: lastInfo.timezone }) : '');
+  const st = lastInfo.stats || {};
+  setPill('#pill-stats', t('statsSummary', { total: st.total || 0, managed: st.managed || 0, external: st.external || 0 }) +
+    (st.disabled ? t('statsDisabledPart', { n: st.disabled }) : ''));
+}
+
+function renderListState() {
+  const card = $('#list-card');
+  if (viewState === 'loading') {
+    card.innerHTML = '<div class="empty">' + esc(t('loadingTasks')) + '</div>';
+  } else if (viewState === 'unsupported') {
+    card.innerHTML = '<div class="empty">' + esc(t('noCronLine')) + (unsupportedReason ? '<br>' + esc(unsupportedReason) : '') + '</div>';
+  } else if (viewState === 'error') {
+    card.innerHTML = '<div class="empty">' + esc(t('loadFailedPrefix') + viewErrorMsg) + '<br>' + esc(t('loadFailedHint')) +
+      '<br><button type="button" class="btn sm" data-retry-load style="margin-top:10px">' + esc(t('retry')) + '</button></div>';
+  }
+}
+
 /* ---------- 列表 ---------- */
 async function load() {
   const card = $('#list-card');
+  const btn = $('#btn-refresh');
+  btn.disabled = true;
+  btn.textContent = t('refreshing');
+  card.classList.add('loading');
   try {
     const d = await api('api/entries');
     if (!d.supported) {
-      $('#pill-cron').textContent = '系统 cron 不可用';
-      $('#pill-cron').className = 'pill err';
-      // 没有 cron 时：新建按钮、时区、统计都没意义，全部隐藏，只留说明
+      cronAvailable = false;
+      lastInfo = null;
+      viewState = 'unsupported';
+      unsupportedReason = d.reason || '';
       $('#btn-add').hidden = true;
       setPill('#pill-tz', '');
       setPill('#pill-stats', '');
-      card.innerHTML = '<div class="empty">这台机器上没有可用的 cron。<br>' +
-        esc(d.reason || '') + '</div>';
+      renderPills();
+      renderListState();
       return;
     }
-    $('#pill-cron').textContent = '系统 cron 可用';
-    $('#pill-cron').className = 'pill ok';
+    cronAvailable = true;
+    lastInfo = d;
     $('#btn-add').hidden = false;
-    setPill('#pill-tz', d.timezone ? '时区 ' + d.timezone : '');
-    const st = d.stats || {};
-    setPill('#pill-stats', `共 ${st.total || 0} 条 · 面板管理 ${st.managed || 0} · 手工 ${st.external || 0}` + (st.disabled ? ` · 停用 ${st.disabled}` : ''));
+    renderPills();
     entries = d.entries || [];
+    viewState = 'ready';
     render();
   } catch (e) {
-    card.innerHTML = '<div class="empty">读取失败：' + esc(e.message) + '<br>点右上角「刷新」重试。</div>';
+    viewState = 'error';
+    viewErrorMsg = e.message;
+    renderListState();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t('refresh');
+    card.classList.remove('loading');
   }
 }
 
 function render() {
+  viewState = 'ready';
   const card = $('#list-card');
   if (!entries.length) {
-    card.innerHTML = '<div class="empty">还没有任何定时任务。<br>' +
-      '点右上角「＋ 新建任务」，选个频率、填条命令就行（例如每天 3 点备份）。</div>';
+    card.innerHTML = '<div class="empty">' + esc(t('emptyTasks1')) + '<br>' + esc(t('emptyTasks2')) + '</div>';
     return;
   }
   const managed = entries.filter(e => e.managed);
@@ -309,83 +544,106 @@ function render() {
   if (managed.length) {
     html += managed.map(e => taskHTML(e)).join('');
   } else {
-    html += '<div class="empty" style="padding:14px">面板还没建过任务。</div>';
+    html += '<div class="empty" style="padding:14px">' + esc(t('emptyManaged')) + '</div>';
   }
   if (external.length) {
-    html += '<div style="margin:16px 0 8px;color:var(--muted);font-size:12.5px">' +
-      '以下条目来自系统里其它地方（手工编辑、其它工具），面板只读展示，不会改动它们：</div>';
+    html += '<div style="margin:16px 0 8px;color:var(--muted);font-size:var(--fs-sm)">' + esc(t('externalNote')) + '</div>';
     html += external.map(e => taskHTML(e)).join('');
   }
   card.innerHTML = html;
 
   card.querySelectorAll('[data-toggle]').forEach(el => {
-    el.addEventListener('change', () => toggle(el.dataset.toggle, el.checked));
+    el.addEventListener('change', () => toggle(el.dataset.toggle, el.checked, el));
   });
-  card.querySelectorAll('[data-run]').forEach(el => el.addEventListener('click', () => runOnce(el.dataset.run)));
+  card.querySelectorAll('[data-run]').forEach(el => el.addEventListener('click', () => runOnce(el.dataset.run, el)));
   card.querySelectorAll('[data-edit]').forEach(el => el.addEventListener('click', () => openEdit(el.dataset.edit)));
-  card.querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', () => remove(el.dataset.del)));
+  card.querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', () => remove(el.dataset.del, el)));
 }
 
 function taskHTML(e) {
   const cls = e.enabled ? 'task' : 'task disabled';
   const ops = [];
   if (e.managed) {
-    ops.push(`<button class="btn sm" data-run="${esc(e.id)}">运行一次</button>`);
-    ops.push(`<button class="btn sm" data-edit="${esc(e.id)}">编辑</button>`);
-    ops.push(`<button class="btn sm danger" data-del="${esc(e.id)}">删除</button>`);
+    ops.push(`<button type="button" class="btn sm" data-run="${esc(e.id)}">${esc(t('runOnce'))}</button>`);
+    ops.push(`<button type="button" class="btn sm" data-edit="${esc(e.id)}">${esc(t('edit'))}</button>`);
+    ops.push(`<button type="button" class="btn sm danger" data-del="${esc(e.id)}">${esc(t('del'))}</button>`);
   } else {
-    ops.push('<span class="pill">只读</span>');
+    ops.push(`<span class="pill">${esc(t('readonly'))}</span>`);
   }
+  const toggleTitle = t(e.enabled ? 'toggleOff' : 'toggleOn');
   const toggle = e.managed
-    ? `<label class="switch" title="${e.enabled ? '点击停用' : '点击启用'}">
-         <input type="checkbox" data-toggle="${esc(e.id)}" ${e.enabled ? 'checked' : ''}>
+    ? `<label class="switch" title="${esc(toggleTitle)}">
+         <input type="checkbox" data-toggle="${esc(e.id)}" aria-label="${esc(toggleTitle)}" ${e.enabled ? 'checked' : ''}>
          <span class="slider"></span></label>`
-    : '<span style="display:inline-block;width:38px"></span>';
-  const next = e.next_run ? `<span>下次：${esc(e.next_run)}</span>` : '';
-  const cmt = e.comment ? `<span>备注：${esc(e.comment)}</span>` : '';
+    : '<span style="display:inline-block;width:40px"></span>';
+  const next = e.next_run ? `<span>${esc(t('nextRunText', { time: e.next_run }))}</span>` : '';
+  const cmt = e.comment ? `<span>${esc(t('commentText', { comment: e.comment }))}</span>` : '';
   return `<div class="${cls}">
     <div>${toggle}</div>
     <div>
       <div class="human">${esc(e.human)}</div>
-      <div style="margin-top:6px"><code>${esc(e.command)}</code></div>
+      <div style="margin-top:6px"><code title="${esc(t('clickCopyCmd'))}">${esc(e.command)}</code></div>
       <div class="meta"><span>${esc(e.schedule)}</span>${next}${cmt}</div>
     </div>
     <div class="ops">${ops.join('')}</div>
   </div>`;
 }
 
-async function toggle(id, enabled) {
+async function toggle(id, enabled, inputEl) {
+  if (inputEl) inputEl.disabled = true;
   try {
     await api('api/entries/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ enabled }) });
-    toast(enabled ? '已启用' : '已停用（随时可以再打开）');
+    toast(enabled ? t('enabledToast') : t('disabledToast'));
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (inputEl) inputEl.disabled = false;
     load();
-  } catch (e) { toast(e.message, true); load(); }
+  }
 }
 
-async function remove(id) {
+async function remove(id, btnEl) {
   const e = entries.find(x => x.id === id);
   if (!e) return;
-  const msg = `确定删除这条任务吗？\n\n${e.human}\n${e.command}` +
-    (e.managed ? '\n\n（会先自动备份旧内容，改错了能找回）' : '\n（这是手工条目，删除会影响别处添加的任务）');
+  const msg = t(e.managed ? 'deleteConfirmManaged' : 'deleteConfirmExternal', { human: e.human, command: e.command });
   if (!confirm(msg)) return;
+  if (btnEl) btnEl.disabled = true;
   try {
     await api('api/entries/' + encodeURIComponent(id), { method: 'DELETE' });
-    toast('已删除');
-    load();
-  } catch (err) { toast(err.message, true); }
+    toast(t('deletedToast'));
+  } catch (err) {
+    toast(err.message, true);
+    if (btnEl) btnEl.disabled = false;
+  }
+  load();
 }
 
-async function runOnce(id) {
-  const btnName = '运行中…';
-  toast(btnName);
+async function runOnce(id, btnEl) {
+  const seq = ++runSeq;
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = t('runStarting'); }
+  toast(t('runStarting'));
+  // 立即打开结果弹窗展示进行状态，避免长命令运行期间页面看似无响应
+  $('#run-meta').textContent = t('runningMeta');
+  $('#run-out').textContent = t('runningOutput');
+  $('#run-mask').classList.add('show');
   try {
     const d = await api('api/entries/' + encodeURIComponent(id) + '/run', { method: 'POST' });
+    if (seq !== runSeq) return;
     $('#run-meta').textContent = d.ok
-      ? `执行成功 · 耗时 ${d.duration_ms} ms`
-      : (d.timeout ? `执行超时（超过 30 秒已终止）` : `${d.error || '执行失败'} · 耗时 ${d.duration_ms} ms`);
-    $('#run-out').textContent = d.output && d.output.trim() ? d.output : '（这条命令没有输出）';
+      ? t('runSuccessMeta', { ms: d.duration_ms })
+      : (d.timeout ? t('runTimeoutMeta') : t('runFailMeta', { error: d.error || t('runFailed'), ms: d.duration_ms }));
+    $('#run-out').textContent = d.output && d.output.trim() ? d.output : t('noOutput');
     $('#run-mask').classList.add('show');
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    if (seq === runSeq) {
+      $('#run-meta').textContent = t('runFailed');
+      $('#run-out').textContent = e.message;
+      $('#run-mask').classList.add('show');
+    }
+    toast(e.message, true);
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = t('runOnce'); }
+  }
 }
 
 /* ---------- 新建 / 编辑 ---------- */
@@ -395,9 +653,9 @@ function buildExpr() {
   const p = $('#preset').value;
   if (p === 'minutes') return '*/' + clamp(parseInt($('#every').value, 10) || 5, 1, 59) + ' * * * *';
   if (p === 'hourly') return clamp(parseInt($('#hour-min').value, 10) || 0, 0, 59) + ' * * * *';
-  const t = ($('#clock').value || '03:00').split(':');
-  const hh = clamp(parseInt(t[0], 10) || 0, 0, 23);
-  const mm = clamp(parseInt(t[1], 10) || 0, 0, 59);
+  const parts = ($('#clock').value || '03:00').split(':');
+  const hh = clamp(parseInt(parts[0], 10) || 0, 0, 23);
+  const mm = clamp(parseInt(parts[1], 10) || 0, 0, 59);
   if (p === 'daily') return `${mm} ${hh} * * *`;
   if (p === 'weekly') return `${mm} ${hh} * * ${$('#weekday').value}`;
   if (p === 'monthly') return `${mm} ${hh} ${clamp(parseInt($('#monthday').value, 10) || 1, 1, 31)} * *`;
@@ -425,39 +683,42 @@ function syncPresetFields() {
 let previewTimer = null;
 function previewNow() {
   clearTimeout(previewTimer);
+  const seq = ++previewSeq;
   previewTimer = setTimeout(async () => {
     const expr = buildExpr();
     const box = $('#preview');
-    if (!expr) { box.textContent = '填写后这里会显示「多久跑一次」和「下次运行时间」。'; return; }
+    if (!expr) { box.textContent = t('previewEmpty'); return; }
     try {
       const d = await api('api/preview?schedule=' + encodeURIComponent(expr));
+      if (seq !== previewSeq) return; // 丢弃过期的校验响应，避免慢响应覆盖新输入
       if (!d.valid) {
-        box.innerHTML = `<span class="bad">这个时间写法有问题：</span>${esc(d.error)}`;
+        box.innerHTML = `<span class="bad">${esc(t('previewInvalidPrefix'))}</span>${esc(d.error)}`;
         return;
       }
-      box.innerHTML = `将按 <code>${esc(expr)}</code> 运行 → <b>${esc(d.human)}</b>` +
-        (d.next ? `<br>下次运行：<b>${esc(d.next)}</b>` : '<br><span class="warn">这个写法没有「下次运行时间」（例如开机运行）</span>');
+      box.innerHTML = t('previewValidHtml', { expr: esc(expr), human: esc(d.human) }) +
+        (d.next ? t('previewNextHtml', { next: esc(d.next) }) : t('previewNoNextHtml'));
     } catch (e) {
-      box.textContent = '无法校验：' + e.message;
+      if (seq !== previewSeq) return;
+      box.textContent = t('previewCheckFailed', { msg: e.message });
     }
   }, 220);
+}
+
+function syncEditTitle() {
+  $('#edit-title').textContent = t(editingId ? 'editTaskTitle' : 'newTaskTitle');
 }
 
 function openEdit(id) {
   editingId = id || null;
   const e = id ? entries.find(x => x.id === id) : null;
-  $('#edit-title').textContent = e ? '编辑任务' : '新建任务';
+  syncEditTitle();
   $('#command').value = e ? e.command : '';
   $('#comment').value = e ? e.comment : '';
   $('#expr').value = '';
   $('#preset').value = 'daily';
   if (e) {
-    const f = e.schedule.split(/\s+/);
-    if (f.length === 5 && f[0] === '*' && f[1] === '*' && f[2] === '*' && f[3] === '*' && f[4] === '*') {
-      $('#preset').value = 'custom'; $('#expr').value = e.schedule;
-    } else {
-      $('#preset').value = 'custom'; $('#expr').value = e.schedule;
-    }
+    $('#preset').value = 'custom';
+    $('#expr').value = e.schedule;
   }
   syncPresetFields();
   $('#edit-mask').classList.add('show');
@@ -467,34 +728,84 @@ function openEdit(id) {
 function closeEdit() { $('#edit-mask').classList.remove('show'); editingId = null; }
 
 async function save() {
+  if (saveBusy) return;
   const schedule = buildExpr();
   const command = $('#command').value.trim();
   const comment = $('#comment').value.trim();
-  if (!command) { toast('命令不能为空', true); $('#command').focus(); return; }
+  if (!command) { toast(t('commandRequired'), true); $('#command').focus(); return; }
+  if (!schedule) { toast(t('scheduleRequired'), true); $('#expr').focus(); return; }
   const body = { schedule, command, comment };
+  const btn = $('#btn-save');
+  saveBusy = true;
+  btn.disabled = true;
+  btn.textContent = t('saving');
   try {
     if (editingId) {
       await api('api/entries/' + encodeURIComponent(editingId), { method: 'PUT', body: JSON.stringify(body) });
-      toast('已保存');
+      toast(t('savedToast'));
     } else {
       await api('api/entries', { method: 'POST', body: JSON.stringify(body) });
-      toast('已添加，系统会按设定时间自动运行');
+      toast(t('addedToast'));
     }
     closeEdit();
     load();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    saveBusy = false;
+    btn.disabled = false;
+    btn.textContent = t('save');
+  }
 }
 
 /* ---------- 日志 ---------- */
 async function loadLogs() {
+  const btn = $('#btn-log-refresh');
+  btn.disabled = true;
+  btn.textContent = t('loadingShort');
+  logsState = 'loading';
   try {
     const d = await api('api/logs?tail=80');
     setPill('#log-source', d.source || '');
-    $('#logs').textContent = (d.lines && d.lines.length) ? d.lines.join('\n') : (d.reason || '暂无记录');
-  } catch (e) { $('#logs').textContent = '读取失败：' + e.message; }
+    lastLogsText = (d.lines && d.lines.length) ? d.lines.join('\n') : (d.reason || t('noLogs'));
+    logsState = 'loaded';
+    $('#logs').textContent = lastLogsText;
+  } catch (e) {
+    logsState = 'error';
+    lastLogsErrMsg = e.message;
+    lastLogsText = t('logsReadFailed', { msg: e.message });
+    $('#logs').textContent = lastLogsText;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t('refresh');
+  }
 }
 
+// 语言切换：重绘动态状态、列表与弹窗内动态文案
+document.addEventListener('mpi18n:change', () => {
+  renderPills();
+  if (viewState === 'ready') render(); else renderListState();
+  if (logsState === 'idle') {
+    lastLogsText = t('logsPlaceholder');
+    $('#logs').textContent = lastLogsText;
+  } else if (logsState === 'error') {
+    $('#logs').textContent = t('logsReadFailed', { msg: lastLogsErrMsg });
+  } else {
+    $('#logs').textContent = lastLogsText;
+  }
+  if (saveBusy) $('#btn-save').textContent = t('saving');
+  if ($('#btn-refresh').disabled) $('#btn-refresh').textContent = t('refreshing');
+  if ($('#edit-mask').classList.contains('show')) {
+    syncEditTitle();
+    previewNow();
+  }
+});
+
 /* ---------- 绑定 ---------- */
+// 错误态的「重试」按钮通过事件委托触发，重绘后依然有效
+$('#list-card').addEventListener('click', (e) => {
+  if (e.target.closest('[data-retry-load]')) load();
+});
 $('#btn-refresh').addEventListener('click', load);
 $('#btn-log-refresh').addEventListener('click', loadLogs);
 $('#btn-add').addEventListener('click', () => openEdit(null));
@@ -512,6 +823,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeEdit(); $('#run-mask').classList.remove('show'); }
 });
 
+// 初始文案（英文环境在共享脚本就绪后立即替换中文默认文本）
+lastLogsText = t('logsPlaceholder');
+$('#logs').textContent = lastLogsText;
+renderPills();
 load();
 </script>
 </body>

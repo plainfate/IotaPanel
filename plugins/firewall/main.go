@@ -747,6 +747,7 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 	}
 	s.rolls.add(p)
 	s.armRollback(p)
+	persistPending(p, p.at.Add(rollbackWindow))
 
 	audit(r, planAction(req.Op), planLevel(req.Op), out.Rule.auditTarget(), "ok",
 		"backend="+be.Name()+"；命令："+clip(strings.Join(displayCommands(all), " && "), 240))
@@ -796,6 +797,8 @@ func (s *server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	if !already {
 		audit(r, "rule.confirm", p.level, p.target, "ok", "已确认保持生效（后端 "+p.backend+"）")
 	}
+	// 已确认的变更不再自动回滚，落盘记录可以清理（重复确认/已回滚时删不存在也无妨）。
+	removePersistedPending(id)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already": already})
 }
 
@@ -948,6 +951,7 @@ func (s *server) handleDefaultPolicy(w http.ResponseWriter, r *http.Request) {
 	p := &pending{id: id, backend: be.Name(), snap: snap, applied: managed, target: target, level: "destructive", at: time.Now()}
 	s.rolls.add(p)
 	s.armRollback(p)
+	persistPending(p, p.at.Add(rollbackWindow))
 
 	audit(r, "policy.update", "destructive", target, "ok",
 		"backend="+be.Name()+"；SSH 端口="+sshPort+"；命令："+clip(strings.Join(displayCommands(all), " && "), 240))
@@ -1046,6 +1050,8 @@ func main() {
 		store: &ruleStore{dir: stateDir},
 		rolls: newRollbackStore(),
 	}
+	// 恢复上次进程留下的未确认变更：过期的立即回滚，未过期的重新武装计时器。
+	srv.recoverPending()
 	// 启动时先探一次并打日志：页面说「没有防火墙」时，日志里能立刻看到我们找过什么。
 	pr := srv.probe.get(context.Background(), srv.run)
 	addr := net.JoinHostPort(bind, port)

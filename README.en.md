@@ -3,6 +3,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8.svg)](https://go.dev/)
 [![GitHub](https://img.shields.io/badge/GitHub-plainfate%2FIotaPanel-181717.svg?logo=github)](https://github.com/plainfate/IotaPanel)
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
 [Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
 
@@ -11,7 +12,7 @@
 > by the maintainer before merging. AI-generated code can still be wrong — review it yourself before running
 > it in production. See [DEVELOPMENT.md §8](DEVELOPMENT.md#8-关于-ai-辅助开发重要声明) for the exact scope.
 
-> Current release: **v0.5.0** · building from source requires **Go 1.25+** · License: **Apache-2.0**
+> Current release: **v0.5.1** · building from source requires **Go 1.25+** · License: **Apache-2.0**
 
 ## What it is
 
@@ -29,6 +30,31 @@ the panel down.
 Plugins start **lazily**: after boot only the core runs; a plugin process is spawned when its menu
 is first opened (about 1-2 seconds) and reclaimed once idle, leaving the core at roughly 8MB
 resident. Features nobody uses cost nothing.
+
+**Unified theming**: five themes (Sage / Ocean / Rose / Lilac / Mono grayscale) plus a light/dark
+mode switch. The core panel and all 10 official plugin pages share one set of theme tokens; themes
+and appearance mode are selectable in the settings page.
+
+**Bilingual plugin pages**: all 10 official plugin pages follow the language selected in the
+settings page (Chinese / English, synced through `localStorage('mp-lang')` and `postMessage` via
+`panel-plugin-i18n.js`). Plugin manifests support `title_en` / `description_en` / `menus[].title_en`,
+so the sidebar, plugin center, drawer and setup wizard also show English plugin names and
+descriptions. Code blocks, command previews and query results can be clicked to copy
+with a toast confirmation (`panel-plugin-ui.js`). Dynamic text returned by plugin backends — such
+as cron's human-readable schedule descriptions and some error/warning messages — may still be in
+Chinese.
+
+**Official plugin center**: the Plugins page installs bundled official plugins in one click and
+shows installed/updateable versions with one-click updates (keeping keepalive settings and install
+time; running plugins are stopped before the update and restarted afterwards).
+
+> ✨ **v0.5.1 highlights**: five themes + light/dark mode across the core and every official plugin
+> page; official plugin center with one-click updates; bilingual, more polished plugin UIs (click to
+> copy, disabled/retry states during loading, mobile touch and narrow-screen layout, terminal A-/A+
+> font sizing, copyable SQL/results and firewall commands); fixed terminal `xterm.css` placeholder
+> and default working directory, and async docker compose detection so cold start no longer times
+> out. `panel reset-password` recovers a forgotten admin password. See [CHANGELOG.md](CHANGELOG.md)
+> for security hardening (trusted-proxy client IP, 64 KiB core API body limit, API session revocation).
 
 > ⚠️ **A public deployment must be fronted by HTTPS.** The panel listens on plaintext HTTP
 > `:8787` by default; exposing that port directly to the internet lets anyone on the network
@@ -74,9 +100,9 @@ Match the archive to the server CPU (`x86_64` → `linux-amd64`, `aarch64`/`arm6
 `linux-arm64`); the panel does not detect the architecture for you.
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-amd64.tar.gz
-tar xzf iotapanel-0.5.0-linux-amd64.tar.gz
-cd iotapanel-0.5.0-linux-amd64 && bash install.sh -d /data/panel --port 8787
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-amd64.tar.gz
+tar xzf iotapanel-0.5.1-linux-amd64.tar.gz
+cd iotapanel-0.5.1-linux-amd64 && bash install.sh -d /data/panel --port 8787
 ```
 
 `install.sh` verifies the published `.sha256` when available and runs the binary's `-version`
@@ -90,11 +116,11 @@ ship no `install.sh`: extract and run `bin/panel.exe` / `bin/panel`.
 ```bash
 ./package.sh                                     # linux-amd64 linux-arm64 windows-amd64 darwin-amd64
 ./package.sh --targets linux-amd64,linux-arm64   # selected targets only
-./package.sh --version 0.5.0                    # custom version string
+./package.sh --version 0.5.1                    # custom version string
 ```
 
-Artifacts land in `dist/` with a `.sha256` file. Linux and macOS archives embed all six plugins;
-the Windows archive embeds five (see [Platform support](#platform-support)).
+Artifacts land in `dist/` with a `.sha256` file. Linux archives embed all 10 official plugins,
+macOS 7 and Windows 6 (see [Platform support](#platform-support)).
 
 ## Directory layout
 
@@ -221,6 +247,8 @@ panel start       # start (systemctl when installed via systemd, detached proces
 panel stop        # stop (keepalive plugin processes survive and keep their ports)
 panel restart     # restart
 panel log         # core log (panel log -n 200 for a specific number of lines)
+panel reset-password  # forgotten password: stop service → generate a strong random password →
+                      # write to DB and revoke all sessions → restore service → print it to the terminal
 panel uninstall   # stop the service, remove the systemd unit and command, keep the data
 panel version     # version string
 panel help        # help
@@ -230,6 +258,11 @@ With a systemd installation, `start`/`stop`/`restart` are `systemctl {start,stop
 iotapanel`, while `status` and `log` read the panel's own state. Login is single-account,
 single-session: a new login invalidates the previous one. The login page offers "remember me"
 (30 days); without it the session ends when the browser closes.
+
+`panel reset-password` recovers access when the admin password is forgotten: it stops the service,
+generates a strong random password, writes it to the database and revokes all existing sessions
+(including API sessions), restores the service's previous state, and prints the new password only
+to the terminal. If the panel was not running, it does not start it.
 
 ## REST API overview
 
@@ -244,16 +277,17 @@ cookie, except the setup endpoints and the whitelisted `POST /p/mcp-agent/mcp`.
 | POST | `/api/setup/start` | Setup wizard (create admin + install plugins) |
 | GET | `/api/setup/status` | Setup progress polling |
 | GET | `/api/plugins` | Installed plugins (menus, runtime state) |
+| GET | `/api/store` | Official plugin center catalog (`installed_version`, `update_available`) |
 | POST | `/api/plugins/{name}/start` `/stop` `/restart` | Process control |
 | POST | `/api/plugins/{name}/keepalive` | Toggle keepalive |
 | GET | `/api/plugins/{name}/log` | Plugin log (tail read) |
 | DELETE | `/api/plugins/{name}` | Uninstall |
 | POST | `/api/store/install-url` | Install a plugin package from a URL (SHA256 verification) |
-| POST | `/api/store/{name}/install` | Install/update an embedded official plugin |
+| POST | `/api/store/{name}/install` | One-click install/update of an embedded official plugin (updates preserve keepalive and install time; running plugins stop first and restart afterwards) |
 | GET/PUT | `/api/settings` | Idle timeout and other settings |
 | GET | `/api/account` | Account info (username, created, last login) |
 | POST | `/api/account/password` | Change password (other sessions are signed out) |
-| GET | `/api/account/sessions` | List login sessions |
+| GET | `/api/account/sessions` | List login sessions (with `api` flag) |
 | POST | `/api/account/sessions/revoke` | Revoke one session |
 | POST | `/api/account/sessions/revoke-all` | Revoke every session except the current one |
 | GET/PUT | `/api/security` | Login policy (failure limit / lockout minutes) |

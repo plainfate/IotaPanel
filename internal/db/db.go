@@ -529,6 +529,28 @@ func (d *DB) RevokeOtherSessions(username, keepJTI string) (int64, error) {
 	return 0, nil
 }
 
+// RevokeOtherSessionsIncludingAPI 下线某用户除 keepJTI 外的全部会话（含 API 会话）。
+//
+// 与 RevokeOtherSessions 的区别：后者用于「单账号单会话」登录互踢，刻意放过
+// MCP Agent 之类的 API 会话；本函数用于改密码与「下线其他全部会话」——在这两种
+// 场景下 API 会话也必须失效，否则口令轮换/强制下线之后旧凭据仍然可用。
+func (d *DB) RevokeOtherSessionsIncludingAPI(username, keepJTI string) (int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := int64(0)
+	for i := range d.data.Sessions {
+		if d.data.Sessions[i].Username == username &&
+			d.data.Sessions[i].JTI != keepJTI && !d.data.Sessions[i].Revoked {
+			d.data.Sessions[i].Revoked = true
+			n++
+		}
+	}
+	if n > 0 {
+		return n, d.save()
+	}
+	return 0, nil
+}
+
 // RevokeAllSessions 下线某用户全部会话。
 func (d *DB) RevokeAllSessions(username string) error {
 	d.mu.Lock()

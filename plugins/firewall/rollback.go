@@ -89,8 +89,15 @@ func newRollbackID() string {
 
 // armRollback 启动倒计时：到点还没确认就恢复到应用前的快照。
 func (s *server) armRollback(p *pending) {
-	window := rollbackWindow
-	p.timer = time.AfterFunc(window, func() { s.autoRollback(p) })
+	s.armRollbackAfter(p, rollbackWindow)
+}
+
+// armRollbackAfter 按指定剩余时间武装计时器（启动恢复时用，不重置原截止时间）。
+func (s *server) armRollbackAfter(p *pending, d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	p.timer = time.AfterFunc(d, func() { s.autoRollback(p) })
 }
 
 func (s *server) autoRollback(p *pending) {
@@ -147,6 +154,8 @@ func (s *server) restorePending(ctx context.Context, p *pending) error {
 	if err := s.store.Save(p.backend, p.snap.Rules); err != nil {
 		log.Printf("[%s] 回滚后写回规则清单失败: %v", pluginName, err)
 	}
+	// 恢复成功：落盘的未确认记录可以删了（失败时保留，下次启动再试）。
+	removePersistedPending(p.id)
 	audit(nil, "rule.rollback", p.level, p.target, "ok", "已恢复到应用前的状态（后端 "+p.backend+"）")
 	return nil
 }

@@ -5,14 +5,17 @@
 # 仅本机监听，外部流量走面板网关，需登录后使用。
 name: terminal
 title: 终端
-version: 0.1.0
+title_en: "Terminal"
+version: 0.1.1
 author: IotaPanel 官方
 description: 网页终端（Linux 专用，轻量：约 6MB 常驻）
+description_en: "Web terminal (Linux only, lightweight: about 6MB resident)"
 language: go
 command: bin/terminal
 bind: 127.0.0.1
 menus:
   - title: 终端
+    title_en: "Terminal"
     icon: 💻
     path: /
     section: system

@@ -34,13 +34,19 @@ import (
 
 // CatalogItem 商城条目（来自内嵌官方插件包）。
 type CatalogItem struct {
-	Name        string `json:"name"`
-	Title       string `json:"title"`
-	Version     string `json:"version"`
-	Author      string `json:"author"`
-	Description string `json:"description"`
-	Language    string `json:"language"`
-	Installed   bool   `json:"installed"`
+	Name          string `json:"name"`
+	Title         string `json:"title"`
+	TitleEn       string `json:"title_en,omitempty"`
+	Version       string `json:"version"`
+	Author        string `json:"author"`
+	Description   string `json:"description"`
+	DescriptionEn string `json:"description_en,omitempty"`
+	Language      string `json:"language"`
+	Installed     bool   `json:"installed"`
+	// InstalledVersion 是已安装版本的 manifest 版本（未安装时为空）。
+	InstalledVersion string `json:"installed_version,omitempty"`
+	// UpdateAvailable 表示内嵌包版本高于已安装版本，界面据此显示「可更新」。
+	UpdateAvailable bool `json:"update_available"`
 }
 
 // ListCatalog 枚举内嵌插件目录中的 manifest.yaml。
@@ -63,8 +69,9 @@ func ListCatalog(emb fs.FS) ([]CatalogItem, error) {
 			continue
 		}
 		items = append(items, CatalogItem{
-			Name: mf.Name, Title: mf.Title, Version: mf.Version,
-			Author: mf.Author, Description: mf.Description, Language: mf.Language,
+			Name: mf.Name, Title: mf.Title, TitleEn: mf.TitleEn, Version: mf.Version,
+			Author: mf.Author, Description: mf.Description, DescriptionEn: mf.DescriptionEn,
+			Language: mf.Language,
 		})
 	}
 	return items, nil

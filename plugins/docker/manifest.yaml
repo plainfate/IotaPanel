@@ -2,15 +2,18 @@
 # Docker 管理器插件：容器 / 镜像 / 卷 / 网络 / compose 项目的查看与启停
 name: docker
 title: Docker 管理
-version: 0.1.0
+title_en: "Docker"
+version: 0.1.1
 author: IotaPanel 官方
 description: 查看与管理容器、镜像、卷、网络和 compose 项目；启停容器、拉取镜像、逐条删除（不做一键清理）
+description_en: "View and manage containers, images, volumes, networks and compose projects; start/stop, pull images, delete one by one (no one-click cleanup)"
 language: go
 command: bin/docker
 bind: 127.0.0.1
 keepalive: false
 menus:
   - title: Docker
+    title_en: "Docker"
     icon: 🐳
     path: /
     section: system

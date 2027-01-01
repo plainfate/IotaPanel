@@ -12,9 +12,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IotaPanel</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
 <link rel="stylesheet" href="/css/app.css">
+<script src="/js/panel-theme.js"></script>
 </head>
 <body>
+<noscript><div class="noscript-note">请启用 JavaScript 以使用 IotaPanel 管理面板。/ Please enable JavaScript to use the IotaPanel dashboard.</div></noscript>
+<div id="sidebar-mask" class="hidden"></div>
 
 <div id="app">
   <!-- ===== 侧边栏 ===== -->
@@ -40,6 +44,16 @@
 
   <!-- ===== 主区域 ===== -->
   <main id="main">
+    <!-- 移动端顶栏（窄屏显示汉堡按钮切换侧边栏抽屉） -->
+    <div class="mobile-topbar">
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-menu" aria-expanded="false" aria-label="菜单" data-i18n-aria="menu">☰</button>
+      <span class="mobile-brand">☁️ IotaPanel</span>
+    </div>
+    <!-- 启动数据加载失败时的常驻错误条（带重试，避免白屏） -->
+    <div id="boot-error" class="boot-error hidden" role="alert">
+      <p id="boot-error-msg"></p>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-boot-retry" data-i18n="retry"></button>
+    </div>
     <!-- 插件页面（iframe 嵌入） -->
     <div id="plugin-view" class="hidden">
       <iframe id="plugin-frame" src="about:blank" title="plugin"></iframe>
@@ -72,10 +86,15 @@
         <h3 style="margin-bottom:10px">🔗 <span data-i18n="plUrlInstall"></span></h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <input class="input" id="url-input" placeholder="https://github.com/xxx/plugin/releases/download/v1/plugin.tar.gz" data-i18n="plUrlPh" data-i18n-ph style="flex:2;min-width:260px">
-          <input class="input" id="url-sha256" placeholder="SHA256（可选）" data-i18n="plShaPh" data-i18n-ph style="flex:1;min-width:190px;font-family:ui-monospace,monospace;font-size:12px">
+          <input class="input" id="url-sha256" placeholder="SHA256（可选）" data-i18n="plShaPh" data-i18n-ph style="flex:1;min-width:190px;font-family:var(--font-mono);font-size:12px">
           <button class="btn btn-primary" id="btn-url-install" data-i18n="plDownload"></button>
         </div>
         <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="plManualHint"></div>
+      </div>
+      <div class="settings-card">
+        <h3 data-i18n="storeTitle"></h3>
+        <div class="page-sub" style="margin-bottom:12px" data-i18n="storeSub"></div>
+        <div id="store-list"><div class="muted" style="font-size:13px" data-i18n="ovLoading"></div></div>
       </div>
       <div class="settings-card">
         <h3 data-i18n="ovInstalled"></h3>
@@ -92,8 +111,11 @@
       <div class="settings-card">
         <h3>🎨 <span data-i18n="thTitle"></span></h3>
         <div class="theme-picker" id="theme-picker"></div>
-        <h4 style="margin:16px 0 8px;font-size:13px;color:var(--muted)">🌐 <span data-i18n="lang"></span></h4>
+        <h4 class="sub-label">🌗 <span data-i18n="appearanceMode"></span></h4>
+        <div class="theme-picker" id="mode-picker"></div>
+        <h4 class="sub-label">🌐 <span data-i18n="lang"></span></h4>
         <div class="theme-picker" id="lang-picker"></div>
+        <div class="muted" style="font-size:12px;margin-top:8px" data-i18n="langHint"></div>
       </div>
 
       <!-- 面板服务 -->
@@ -167,7 +189,7 @@
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
           <button class="btn btn-ghost btn-sm" id="btn-core-log" data-i18n="soRefreshLog"></button>
         </div>
-        <pre id="core-log" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:11.5px;max-height:220px;overflow-y:auto;white-space:pre-wrap;word-break:break-all"></pre>
+        <pre id="core-log" style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;font-family:var(--font-mono);font-size:var(--fs-xs);max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all"></pre>
       </div>
 
       <!-- 插件策略 -->
@@ -205,14 +227,19 @@
       <div class="about-card" style="color:var(--muted);font-size:13px">
         <span data-i18n="abCore"></span>
       </div>
+      <div class="about-card about-links">
+        <div class="about-by">By PlainFate</div>
+        <a class="about-repo" href="https://github.com/plainfate/IotaPanel" target="_blank" rel="noopener noreferrer">github.com/plainfate/IotaPanel</a>
+        <span class="muted" data-i18n="abStar">觉得好用的话给我点一个 star</span>
+      </div>
     </div>
   </main>
 </div>
 
 <!-- ===== 插件详情抽屉 ===== -->
 <div id="drawer-mask" class="hidden"></div>
-<aside id="drawer" class="hidden">
-  <span class="dr-close" id="drawer-close">✕</span>
+<aside id="drawer" class="hidden" role="dialog" aria-modal="true" aria-labelledby="dr-title" tabindex="-1">
+  <button type="button" class="dr-close" id="drawer-close" aria-label="关闭" data-i18n-aria="close">✕</button>
   <div class="dr-title" id="dr-title">-</div>
   <div style="color:var(--muted);font-size:12.5px" id="dr-meta">-</div>
 
@@ -220,7 +247,7 @@
   <div class="dr-row"><span class="k" data-i18n="drPortPid"></span><span id="dr-port">-</span></div>
   <div class="dr-row">
     <span class="k" data-i18n="drKeepalive"></span>
-    <label class="switch"><input type="checkbox" id="dr-keepalive"><span class="slider"></span></label>
+    <label class="switch"><input type="checkbox" id="dr-keepalive" aria-label="后台保活" data-i18n-aria="drKeepalive"><span class="slider"></span></label>
   </div>
 
   <div class="dr-btns">
@@ -241,7 +268,7 @@
 </aside>
 
 <!-- 轻提示 -->
-<div id="toast" class="hidden"></div>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <script src="/js/i18n.js"></script>
 <script src="/js/app.js"></script>

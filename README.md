@@ -3,6 +3,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.25+-00ADD8.svg)](https://go.dev/)
 [![GitHub](https://img.shields.io/badge/GitHub-plainfate%2FIotaPanel-181717.svg?logo=github)](https://github.com/plainfate/IotaPanel)
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
 > 📌 本项目即 **MicroPanel** 的更名版：原名 MicroPanel（[github.com/plainfate/IotaPanel](https://github.com/plainfate/IotaPanel)），现更名为 **IotaPanel**，遵循 Apache-2.0 许可证。
 > 安装包随更名同步改为 `iotapanel-*`（新版本发布后下载链接生效）。
@@ -23,7 +24,10 @@
 - **插件 = 独立同级进程**：任意语言（Go、Rust、Python、Node.js、Shell…），崩溃隔离。
 - **按需冷启动**：开机只运行核心；点菜单才拉起插件（约 1-2 秒）；空闲自动退出释放内存。
 - **原生 UI 融合**：安装插件后自动向侧边栏注入菜单，页面经反向代理嵌入主内容区，地址栏不跳转。
+- **统一主题系统**：5 套主题（鼠尾草绿 / 睡莲蓝 / 玫瑰园 / 丁香紫 / 黑白简约）+ 浅色 / 深色外观模式；核心面板与全部 10 个官方插件页共用一套主题 token，设置页可随时切换。
+- **插件页中英文双语**：全部 10 个官方插件页跟随设置页的「语言」切换中/英文（共享 `panel-plugin-i18n.js` 与 `mp-lang` 同步），代码块、命令预览与结果等支持点击复制并 toast 提示；插件 manifest 支持 `title_en` / `description_en` / `menus[].title_en`，侧边栏、插件中心、抽屉与初始化向导也会按语言显示英文插件名与描述。后端返回的动态文案（如 cron 的人话时间、部分错误/警告）仍可能保持中文。
 - **插件自由**：从 URL / GitHub Release 安装插件包（可选 SHA256 校验），或手动放入插件目录即装即用。
+- **官方插件中心**：「插件」页一键安装内嵌官方插件，已安装插件可显示版本与可更新版本并一键更新（保留保活设置与安装时间）。
 - **插件仓库**由@BCZZB维护https://iotapanel.plainfate.top/
 - **插件列表**(只做统计请自行审查安全性)由@plainfate列出https://github.com/plainfate/iotapanel-list
 
@@ -74,24 +78,24 @@ PANEL_HOME=/tmp/mp-dev ./bin/panel
 
 **第 1 步：下载对应架构的安装包**
 下面以 Linux ARM64 为例。其他平台把文件名换成：
-- Linux x86_64 → `iotapanel-0.5.0-linux-amd64.tar.gz`
-- Windows → `iotapanel-0.5.0-windows-amd64.tar.gz`
-- macOS → `iotapanel-0.5.0-darwin-amd64.tar.gz`
+- Linux x86_64 → `iotapanel-0.5.1-linux-amd64.tar.gz`
+- Windows → `iotapanel-0.5.1-windows-amd64.tar.gz`
+- macOS → `iotapanel-0.5.1-darwin-amd64.tar.gz`
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-arm64.tar.gz
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-arm64.tar.gz
 ```
 
 **第 2 步：解压**
 
 ```bash
-tar xzf iotapanel-0.5.0-linux-arm64.tar.gz
+tar xzf iotapanel-0.5.1-linux-arm64.tar.gz
 ```
 
 **第 3 步：进入解压目录**
 
 ```bash
-cd iotapanel-0.5.0-linux-arm64
+cd iotapanel-0.5.1-linux-arm64
 ```
 
 **第 4 步：运行安装脚本**（默认装到 /data/panel 并注册 systemd 自动启动）
@@ -117,22 +121,22 @@ git clone https://github.com/plainfate/IotaPanel.git && cd IotaPanel
 **再执行一行安装**（Linux，两种架构任选其一）：
 
 ```bash
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-arm64.tar.gz   # ARM64
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-linux-amd64.tar.gz   # x86_64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-arm64.tar.gz   # ARM64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-amd64.tar.gz   # x86_64
 ```
 
 Windows / macOS 包内**没有 install.sh**，需手动解压后直接运行：
 
 ```bash
 # Windows x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-windows-amd64.tar.gz
-tar xzf iotapanel-0.5.0-windows-amd64.tar.gz   # 或右键「全部解压」
-cd iotapanel-0.5.0-windows-amd64 && bin\panel.exe
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-windows-amd64.tar.gz
+tar xzf iotapanel-0.5.1-windows-amd64.tar.gz   # 或右键「全部解压」
+cd iotapanel-0.5.1-windows-amd64 && bin\panel.exe
 
 # macOS x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.0/iotapanel-0.5.0-darwin-amd64.tar.gz
-tar xzf iotapanel-0.5.0-darwin-amd64.tar.gz
-cd iotapanel-0.5.0-darwin-amd64 && bin/panel
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-darwin-amd64.tar.gz
+tar xzf iotapanel-0.5.1-darwin-amd64.tar.gz
+cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 ```
 
 #### 方式三：本地构建后安装（仅开发者/内测）
@@ -169,22 +173,27 @@ cd iotapanel-0.5.0-darwin-amd64 && bin/panel
 > 做连接测试、只读查询、写模式库名确认、备份与恢复；Docker 拉镜像、建临时容器、按名字删除（对正在跑的业务容器发删除请求被拦住）。
 > 系统原有防火墙规则、SSH 连接与线上容器全程未受影响。
 
+> ✨ **v0.5.1 更新亮点**：5 套主题 + 浅/深模式统一覆盖核心与全部官方插件页；「插件」页新增官方插件中心与一键更新；
+> 全部 10 个官方插件页支持中英文双语与人性化交互（点击复制、加载禁用/失败重试、移动端触控、终端 A-/A+ 字号等）；
+> 修复终端 `xterm.css` 占位文件与默认目录问题、docker compose 冷启动探测超时；主题质感与关于页一并打磨；
+> 新增 `panel reset-password` 忘记密码救援命令；受信反代 IP 识别、API 请求体 64 KiB 上限、API 会话吊销等安全加固详见 [CHANGELOG.md](CHANGELOG.md)。
+
 ### 4. 打包与发布（多平台）
 
 ```bash
 ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 darwin-amd64
 ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
-./package.sh --version 0.5.0              # 自定义版本号
+./package.sh --version 0.5.1              # 自定义版本号
 ```
 
 产物（`dist/`，附 `.sha256`）：
 
 | 包 | 平台 | 内容 |
 |---|---|---|
-| `iotapanel-<版本>-linux-amd64.tar.gz` | x86_64 Linux | 六个插件（含终端）+ install.sh |
-| `iotapanel-<版本>-linux-arm64.tar.gz` | ARM64 Linux | 六个插件（含终端）+ install.sh |
-| `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 六个插件（不含 `terminal`：无 PTY） |
-| `iotapanel-<版本>-darwin-amd64.tar.gz` | x64 macOS | 六个插件（含终端） |
+| `iotapanel-<版本>-linux-amd64.tar.gz` | x86_64 Linux | 10 个官方插件 + install.sh |
+| `iotapanel-<版本>-linux-arm64.tar.gz` | ARM64 Linux | 10 个官方插件 + install.sh |
+| `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 6 个插件（不含 `terminal` / `firewall` / `database` / `docker`） |
+| `iotapanel-<版本>-darwin-amd64.tar.gz` | x64 macOS | 7 个插件（不含 `firewall` / `database` / `docker`） |
 
 > 安装方法见上文「3. 正式安装」；Windows / macOS 包不含 install.sh，解压后直接运行 `bin/panel(.exe)`，首次访问走 Web 初始化向导。
 
@@ -193,8 +202,8 @@ cd iotapanel-0.5.0-darwin-amd64 && bin/panel
 1. 浏览器访问面板 → 首次进入初始化向导（管理员账号 + 勾选基础插件）。
 2. 侧边栏点击插件菜单 → 首次约 1-2 秒冷启动 → 页面无缝嵌入主区域。
 3. 插件详情（点侧边栏插件名旁的 ⚙）：保活开关、启动/停止/重启、日志、卸载。
-4. 「插件」页可从 URL / GitHub Release 安装插件包（粘贴 URL，可选填 SHA256 自动校验），手动放入 plugins/ 目录亦会自动登记。
-5. 设置页可调整「空闲退出时间」（默认 5 分钟）并查看 port-map.json 端口映射表。
+4. 「插件」页可从**官方插件中心**一键安装/更新内嵌官方插件，也可从 URL / GitHub Release 安装插件包（粘贴 URL，可选填 SHA256 自动校验）；手动放入 plugins/ 目录亦会自动登记。
+5. 设置页可调整「空闲退出时间」（默认 5 分钟）、切换 5 套主题与浅色/深色外观模式、切换界面语言（官方插件页会跟随切换中英文），并查看 port-map.json 端口映射表。
 
 ### 6. 启用 HTTPS（可选，内置 https-front 插件）
 
@@ -343,12 +352,14 @@ panel start       # 启动（systemd 安装走 systemctl，否则分离式后台
 panel stop        # 停止（保活插件进程保留，重启后端口复用）
 panel restart     # 重启
 panel log         # 查看核心日志（panel log -n 200 指定行数）
+panel reset-password  # 忘记密码：停服→生成强随机新密码→写库并吊销全部会话→恢复服务→终端打印新密码
 panel uninstall   # 卸载面板（停止服务、移除 systemd 与命令，数据保留）
 panel version     # 版本号
 panel help        # 帮助
 ```
 
 systemd 安装时 `start`/`stop`/`restart` 等价于 `systemctl {start,stop,restart} iotapanel`；`status`/`log` 仍直接读取面板自身，无需 systemctl。
+`panel reset-password` 用于忘记管理员密码时恢复访问：它会先停服，生成强随机新密码写入数据库并吊销全部既有会话（含 API 会话），随后恢复原有服务状态并把新密码**只打印到终端**；面板原本未运行时不会顺手启动服务。
 登录安全：**单账号单会话**（新登录自动踢掉旧会话）；登录页可勾选「**记住我**」（30 天免登录），不勾选则为会话级（关浏览器即需重新登录）。
 
 ---
@@ -363,16 +374,17 @@ systemd 安装时 `start`/`stop`/`restart` 等价于 `systemctl {start,stop,rest
 | POST | `/api/setup/start` | 初始化向导（建管理员 + 批量装插件） |
 | GET | `/api/setup/status` | 安装进度轮询 |
 | GET | `/api/plugins` | 已安装插件列表（含菜单、运行状态） |
+| GET | `/api/store` | 官方插件中心目录（含 `installed_version`、`update_available`） |
 | POST | `/api/plugins/{name}/start` `/stop` `/restart` | 进程控制 |
 | POST | `/api/plugins/{name}/keepalive` | 保活开关 |
 | GET | `/api/plugins/{name}/log` | 插件日志 |
 | DELETE | `/api/plugins/{name}` | 卸载 |
 | POST | `/api/store/install-url` | 从 URL 安装插件包（含 SHA256 校验） |
-| POST | `/api/store/{name}/install` | 安装/更新内嵌官方插件 |
+| POST | `/api/store/{name}/install` | 从官方插件中心一键安装/更新内嵌官方插件（更新保留保活设置与安装时间，运行中插件先停后启） |
 | GET/PUT | `/api/settings` | 空闲退出时间等设置 |
 | GET | `/api/account` | 账户信息（用户名/创建/最近登录） |
 | POST | `/api/account/password` | 修改密码（改密后其他会话强制下线） |
-| GET | `/api/account/sessions` | 登录会话列表 |
+| GET | `/api/account/sessions` | 登录会话列表（含 `api` 标记） |
 | POST | `/api/account/sessions/revoke` | 强制下线指定会话 |
 | POST | `/api/account/sessions/revoke-all` | 下线除当前外全部会话 |
 | GET/PUT | `/api/security` | 登录安全策略（失败次数上限/锁定分钟） |
@@ -406,19 +418,25 @@ internal/
   gateway/                 # 反向代理网关
   api/                     # REST API 与页面路由
   embed/                   # 内嵌前端 + 官方插件包（build.sh 生成）
+promo.html                 # 黑白简约风格的独立介绍页
+    web/
+      css/panel-theme.css  # 核心与插件共用的主题 token（5 主题 × 浅/深模式）
+      js/panel-theme.js    # 共享主题切换/iframe 跟随脚本
+      js/panel-plugin-i18n.js  # 官方插件页共享中英字典与语言同步（mp-lang）
+      js/panel-plugin-ui.js    # 官方插件页共享点击复制与 toast 提示
 plugins/                   # 官方插件源码
   file-manager/            # Go：文件管理
   resource-monitor/        # Go：资源监控
   hello/                   # Go：极简保活示例（约 7MB）
   terminal/                # Go：网页终端（Linux，xterm.js + PTY）
 ```
-（面板前端位于 internal/embed/web/，纯 HTML/CSS/JS，编译期内嵌进核心二进制。）
+（面板前端位于 internal/embed/web/，纯 HTML/CSS/JS，编译期内嵌进核心二进制；主题变量集中在 `css/panel-theme.css`，官方插件页统一引入 `css/panel-theme.css`、`js/panel-theme.js`、`js/panel-plugin-i18n.js` 与 `js/panel-plugin-ui.js`。）
 
 ## 路线图（Roadmap）
 
 - [x] M1 微内核：认证、网关、进程管理、初始化向导
 - [x] M2 插件系统：manifest、冷启动、空闲退出、保活、URL 安装
-- [ ] M3 官方插件生态：数据库、防火墙、定时任务、邮件…
+- [x] M3 官方插件生态：定时任务、防火墙、数据库、Docker 等 10 个官方插件（0.5.0 落地；0.5.1 补齐官方插件中心与一键更新）
 - [ ] M4 插件分发：远程仓库索引、插件签名（当前支持 URL/GitHub 直装 + SHA256）
 - [ ] M5 安全加固：CSRF 防护、插件权限声明、审计日志
 

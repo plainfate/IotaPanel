@@ -17,7 +17,7 @@
 package main
 
 // 面板命令行工具（风格与主流面板相近）：
-//   panel start | stop | restart | status | log | version | help
+//   panel start | stop | restart | status | log | reset-password | version | help
 // systemd 安装时通过 systemctl 管理；非 systemd 环境用进程信号 + 分离式重拉。
 
 import (
@@ -34,6 +34,9 @@ import (
 )
 
 const serviceName = "iotapanel"
+
+// panelExitTimeout 是非 systemd 停止后等待旧进程退出的最长容忍时间。
+const panelExitTimeout = 10 * time.Second
 
 // runCLI 处理 start/stop/restart/status/log 等子命令后退出。
 func runCLI(args []string) {
@@ -54,6 +57,8 @@ func runCLI(args []string) {
 		cliStatus()
 	case "log":
 		cliLog(args)
+	case "reset-password":
+		cliResetPassword()
 	case "help", "-h", "--help":
 		printCLIHelp()
 	default:
@@ -71,6 +76,7 @@ func printCLIHelp() {
   panel restart    重启面板
   panel status     查看面板状态（进程/端口/插件）
   panel log        查看核心日志（panel log -n 100 指定行数）
+  panel reset-password  重置管理员密码（忘记密码自救，会短暂停服并吊销全部会话）
   panel uninstall  卸载面板（停止服务、移除 systemd 与命令，数据保留）
   panel version    显示版本
   panel help       显示帮助
@@ -241,8 +247,32 @@ func cliRestart() {
 		os.Setenv("PANEL_HOME", home)
 	}
 	cliStop()
-	time.Sleep(800 * time.Millisecond) // 等旧进程释放端口
+	// 旧进程优雅退出（关 HTTP、停插件、落盘 panel.json）可能远超 800ms，
+	// 必须确认旧 PID 真正消失再拉起新进程，避免抢端口或双写数据库。
+	if !waitForPanelExit(panelExitTimeout) {
+		fmt.Printf("重启失败: 等待旧面板进程退出超时（%s），已取消启动，请检查残留进程\n", panelExitTimeout)
+		os.Exit(1)
+	}
 	cliStart()
+}
+
+// waitForPanelExit 轮询等待面板进程全部退出；超时仍有进程存活返回 false。
+func waitForPanelExit(timeout time.Duration) bool {
+	return waitForPIDsGone(findPanelPIDs, timeout, 200*time.Millisecond)
+}
+
+// waitForPIDsGone 使用给定的 PID 获取函数轮询，便于单元测试注入假进程列表。
+func waitForPIDsGone(getPIDs func() []int, timeout, interval time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if len(getPIDs()) == 0 {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(interval)
+	}
 }
 
 // runningPanelEnv 从正在运行的面板进程读取其环境变量（PANEL_HOME/LISTEN_ADDR 等），

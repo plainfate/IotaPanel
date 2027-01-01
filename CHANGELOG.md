@@ -3,6 +3,52 @@
 本文件记录 IotaPanel 的版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 `主版本.次版本.修订号`。
 
+## [0.5.1] - 2027-01-01
+
+### 新增（Added）
+
+- **主题系统升级**：新增第 5 套主题「黑白简约」（`mono`，纯灰度），并为全部 5 套主题提供浅色 / 深色（`data-mode=light/dark`）变体；设置页可选主题与外观模式。
+- **共享主题文件**：新增 `internal/embed/web/css/panel-theme.css` 与 `internal/embed/web/js/panel-theme.js`，核心面板与**全部 10 个官方插件页**统一使用同一套主题 token（此前只有 4 个插件跟随），主题切换后 iframe 即时跟随。
+- **官方插件中心**：面板「插件」页新增官方插件中心，可一键安装内嵌官方插件；已安装插件显示已安装版本与可更新版本，支持一键更新（保留保活设置与安装时间，运行中的插件先停后启）。后端 `GET /api/store` 增加 `installed_version` 与 `update_available` 字段。
+- **新命令 `panel reset-password`**：忘记密码时停服 → 生成强随机新密码 → 写库并吊销全部会话 → 恢复服务 → 在终端打印新密码；面板未运行时不会顺手启动。
+
+### 变更（Changed）
+
+- **UI 统一**：核心面板与插件页统一字号、间距、圆角、按钮与卡片；补齐移动端响应式适配。
+- **官方插件版本递增**：10 个官方插件 manifest 版本统一 +1（0.1.0 → 0.1.1，hello 0.2.0 → 0.2.1），已安装用户可在官方插件中心看到并一键更新到带新主题的版本。
+- **无障碍与登录/初始化页**：改进键盘可达性、对话框语义与 toast `aria-live`；修复登录/初始化页表单 POST、`noscript`、失败出口与 `autocomplete`。
+
+### 修复（Fixed）
+
+- **受信反代 IP 识别**：`PANEL_TRUST_PROXY=1` 时按真实客户端 IP 识别（登录锁定 / 会话记录 / 访问日志不再退化成共享桶），直连模式仍忽略代理头防伪造。
+- **核心 API 请求体上限**：`/api/*` 请求体限制为 64 KiB（超限 413）；插件网关 `/p/*` 不受此限，大文件上传由插件自行限制。
+- **API 会话吊销**：改密与「下线全部会话」同时吊销 API 会话（MCP Agent 等）；`GET /api/account/sessions` 增加 `api` 标记。登录互踢语义保持不变。
+- **插件运行时**：预留插件端口避免并发冷启动撞端口；在途请求（WebSocket / SSE / 长任务）不再被空闲退出误杀；认领的保活插件进程死亡可被检测；`SetIdle` 能重设 / 关闭既有计时器；非 systemd 重启等待旧进程退出。
+- **防火墙回滚**：未确认变更的快照持久化，插件重启 / 崩溃后仍能自动回滚。
+- **测试与 CLI**：`plugins/terminal` 的环境变量测试不再依赖宿主机 `TERM`；修复若干 CLI 问题。
+
+### 后续优化（本轮补充，仍属 0.5.1）
+
+#### 新增（Added）
+
+- **官方插件中英文双语（全部 10 个）**：新增共享脚本 `internal/embed/web/js/panel-plugin-i18n.js`（插件页字典 `window.PLUGIN_I18N` + `data-i18n*` 属性 + `MPI18N.t()`，语言取面板设置的 `localStorage('mp-lang')`，父页面通过 `postMessage` / 同源 `storage` 事件同步）与 `internal/embed/web/js/panel-plugin-ui.js`（`MPUI.toast` / `MPUI.copyText`，统一点击复制与轻提示）。terminal / cron / docker / database / firewall / file-manager / resource-monitor / mcp-agent / https-front / hello 全部接入；设置页增加语言提示「插件页会跟随这里的语言切换中英文」。后端返回的动态文本（如 cron 的人话时间、部分错误/警告）仍可能保持中文。
+- **插件 manifest 英文元信息**：manifest 支持 `title_en` / `description_en` / `menus[].title_en`；核心 API（`/api/plugins`、`/api/store`）返回英文标题与描述，侧边栏、插件中心、抽屉与初始化向导按界面语言选择显示。10 个官方插件均已补齐英文标题/描述与英文菜单名。
+- **插件人性化交互**：代码块/命令预览点击复制并 toast 反馈；加载中/处理中禁用按钮与状态提示、失败可重试；移动端触控与窄屏布局；终端新增 A-/A+ 字号调整；mcp-agent 令牌可点击展开/复制；database 新增「复制 SQL」「复制结果」；firewall 新增「复制全部命令」；resource-monitor 图表悬停/触控数值提示。
+- **关于页信息**：新增 GitHub 仓库地址 `https://github.com/plainfate/IotaPanel`、中文「觉得好用的话给我点一个 star」及英文翻译、`By PlainFate`。
+- **主题质感**：新增 `--shadow-sm` / `--shadow-lg`，适度加大 `--radius-sm` / `--radius` / `--radius-lg`（10 / 14 / 18px），卡片与商城卡片增加过渡与悬停层次，设置卡片与关于卡片增加边框过渡，页面留白略增。
+
+#### 变更（Changed）
+
+- **终端滚动与显示**：`scrollback` 从 5000 提升到 10000，并增加可见的滚动条样式。
+
+#### 修复（Fixed）
+
+- **终端 `xterm.css`**：`plugins/terminal/web/lib/xterm.css` 原为 57 字节错误占位文件，导致字符测量元素 `WWWW...` 暴露（满屏白字）且滚动条消失；已替换为正确的 xterm 5.5.0 CSS。
+- **终端默认目录**：systemd 无 `HOME` 环境变量时原本落到插件目录（`plugins/terminal`），现解析到当前用户家目录（root 为 `/root`）。
+- **docker compose 冷启动**：compose 形态探测改为「先监听 HTTP、再异步探测」，避免 Python 版 `docker-compose` 的 `version`（本机实测约 3.8 秒）拖过面板 6 秒冷启动窗口导致插件启动失败。
+
+> 无头 UI 回归：使用 Playwright + Chromium headless shell（浏览器安装在 SSD `/mnt/usb/playwright-browsers`），在临时 `PANEL_HOME` 上跑真实初始化 / 登录 / 主题 / 语言 / 10 插件页 / 终端 / 移动端回归，52/52 通过；Playwright 仅用于可选开发回归，不是项目运行依赖。
+
 ## [0.5.0] - 2026-12-06
 
 ### M3 首个插件：`cron`（定时任务）

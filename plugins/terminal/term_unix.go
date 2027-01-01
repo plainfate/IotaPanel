@@ -186,14 +186,8 @@ func shellPath() string {
 	return "/bin/sh"
 }
 
-// homeDir 返回可用的家目录作为 shell 工作目录（不可用时返回空串，表示继承当前目录）
+// homeDir 返回可用的家目录作为 shell 工作目录（不可用时返回空串，表示继承当前目录）。
+// 具体解析与 systemd 下 HOME 缺失的兜底见 main.go 的 defaultHome。
 func homeDir() string {
-	h, err := os.UserHomeDir()
-	if err != nil || h == "" {
-		return ""
-	}
-	if st, serr := os.Stat(h); serr == nil && st.IsDir() {
-		return h
-	}
-	return ""
+	return defaultHome()
 }

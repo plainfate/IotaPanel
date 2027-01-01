@@ -79,7 +79,7 @@ func (s *Server) handleSetupVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板已初始化"})
 		return
 	}
-	key := "setup|" + clientIP(r)
+	key := "setup|" + s.clientIP(r)
 	if rem := s.setupGrd.remaining(key); rem > 0 {
 		writeJSON(w, http.StatusLocked, map[string]string{
 			"error": fmt.Sprintf("令牌校验失败次数过多，请 %d 分钟后再试", int(rem.Minutes())+1),
@@ -97,7 +97,7 @@ func (s *Server) handleSetupVerify(w http.ResponseWriter, r *http.Request) {
 	got := strings.TrimSpace(req.Token)
 	if tok == "" || len(got) != len(tok) || subtle.ConstantTimeCompare([]byte(got), []byte(tok)) != 1 {
 		s.setupGrd.recordFail(key, 10, 5)
-		s.log.Warn("初始化令牌校验失败", "ip", clientIP(r))
+		s.log.Warn("初始化令牌校验失败", "ip", s.clientIP(r))
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "初始化令牌不正确"})
 		return
 	}
@@ -189,7 +189,7 @@ func (s *Server) runSetup(username, password string, pluginNames []string) {
 		if !plugins.CatalogContains(embed.Plugins, name) {
 			continue
 		}
-		if err := s.installBundled(name); err != nil {
+		if _, err := s.installBundled(name); err != nil {
 			fail("安装插件 " + name + " 失败: " + err.Error())
 			return
 		}
@@ -231,27 +231,88 @@ func (s *Server) handleSetupProgress(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// installBundled 安装内嵌官方插件（复制文件 + 登记数据库，无需重启面板）。
-func (s *Server) installBundled(name string) error {
+// bundledInstallResult 描述一次内嵌插件安装/更新的结果（供插件中心接口返回）。
+type bundledInstallResult struct {
+	Updated   bool   `json:"updated"`
+	Restarted bool   `json:"restarted"`
+	Version   string `json:"version"`
+}
+
+// installBundled 安装或更新内嵌官方插件（复制文件 + 登记数据库，无需重启面板）。
+//
+// 更新语义：
+//   - 运行中的插件先停后装再起：Windows 上正在运行的 exe 会被锁住，不停会直接
+//     「备份旧版本失败」；而且即使能覆盖，旧进程用的仍是旧二进制，界面显示已更新、
+//     实际跑的还是老代码。
+//   - 保留安装时间与「后台保活」设置（新 manifest 未声明 keepalive 也不清掉用户选择）。
+//   - 安装失败时尽量把旧版本重新拉起来，避免一次失败的更新让插件直接不可用。
+func (s *Server) installBundled(name string) (bundledInstallResult, error) {
+	var res bundledInstallResult
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+	// 冷启动进行中不要替换目录：旧进程可能刚拉起、runtimes 里还没有它，
+	// 此时装完会被当成「未运行」而不重启，用户以为更新了、实际跑的还是旧二进制。
+	// 等启动结束（通常 1-2 秒）；超时则让用户稍后再试。
+	waitUntil := time.Now().Add(10 * time.Second)
+	for s.mgr.IsStarting(name) && time.Now().Before(waitUntil) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if s.mgr.IsStarting(name) {
+		return res, fmt.Errorf("插件 %s 正在启动，请稍后重试", name)
+	}
+	existing, installed := s.db.GetPlugin(name)
+	wasRunning := s.mgr.Status(name).Running
+	if wasRunning {
+		if err := s.mgr.Stop(name); err != nil {
+			// 状态检查与 Stop 之间插件可能刚好空闲退出/崩溃：此时 Stop 会报
+			// 「插件未在运行」。再确认一次状态，确实已经不在运行就继续安装，
+			// 不要因为一次无害的竞态让更新失败。
+			if s.mgr.Status(name).Running {
+				return res, fmt.Errorf("停止运行中的插件失败: %w", err)
+			}
+			wasRunning = false
+		}
+	}
+	restore := func() {
+		if wasRunning {
+			if _, err := s.mgr.Start(name); err != nil {
+				s.log.Warn("更新失败后恢复旧插件失败", "plugin", name, "err", err)
+			}
+		}
+	}
 	if err := plugins.InstallFromEmbed(embed.Plugins, s.cfg.Home, name); err != nil {
-		return err
+		restore()
+		return res, err
 	}
 	mf, err := plugins.LoadManifest(filepath.Join(s.cfg.Home, "plugins", name))
 	if err != nil {
-		return err
+		restore()
+		return res, err
 	}
+	installedAt := time.Now().Format(time.RFC3339)
+	if installed && existing.InstalledAt != "" {
+		installedAt = existing.InstalledAt
+	}
+	keepalive := mf.Keepalive || (installed && existing.Keepalive)
 	if err := s.db.UpsertPlugin(db.PluginRecord{
 		Name: mf.Name, Title: mf.Title, Version: mf.Version,
 		Author: mf.Author, Description: mf.Description,
-		InstalledAt: time.Now().Format(time.RFC3339), Source: "bundled",
+		Keepalive: keepalive, InstalledAt: installedAt, Source: "bundled",
 	}); err != nil {
-		return err
+		restore()
+		return res, err
 	}
-	if mf.Keepalive {
-		_ = s.db.SetKeepalive(name, true)
+	res.Updated = installed
+	res.Version = mf.Version
+	if wasRunning {
+		if _, err := s.mgr.Start(name); err != nil {
+			s.log.Warn("更新后重启插件失败（新版本已安装，可手动启动）", "plugin", name, "err", err)
+		} else {
+			res.Restarted = true
+		}
 	}
-	s.log.Info("plugin installed", "plugin", name, "version", mf.Version)
-	return nil
+	s.log.Info("plugin installed", "plugin", name, "version", mf.Version, "updated", res.Updated)
+	return res, nil
 }
 
 // ---------- 认证 ----------
@@ -282,7 +343,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 也按「IP」总量锁定（防单机喷洒用户名绕过前者）。
 	// 若只按用户名计数，任何人都能用固定用户名把管理员永久锁在门外（拒绝服务），
 	// 且海量随机用户名会撑爆计数表。
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	lockKey := ip + "|" + strings.ToLower(strings.TrimSpace(req.Username))
 	ipKey := "ip|" + ip
 	if rem := s.guard.remaining(lockKey); rem > 0 {
@@ -364,7 +425,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		TokenHash: sha256Hex(token),
 		JTI:       sess.JTI,
 		Username:  u.Username,
-		IP:        clientIP(r),
+		IP:        s.clientIP(r),
 		UserAgent: truncate(r.UserAgent(), 200),
 		CreatedAt: db.Now(),
 		ExpiresAt: time.Unix(sess.Exp, 0).Format(time.RFC3339),
@@ -452,14 +513,16 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type pluginView struct {
-		Name        string         `json:"name"`
-		Title       string         `json:"title"`
-		Version     string         `json:"version"`
-		Author      string         `json:"author"`
-		Description string         `json:"description"`
-		Keepalive   bool           `json:"keepalive"`
-		Menus       []plugins.Menu `json:"menus"`
-		Status      plugins.Status `json:"status"`
+		Name          string         `json:"name"`
+		Title         string         `json:"title"`
+		TitleEn       string         `json:"title_en"`
+		Version       string         `json:"version"`
+		Author        string         `json:"author"`
+		Description   string         `json:"description"`
+		DescriptionEn string         `json:"description_en"`
+		Keepalive     bool           `json:"keepalive"`
+		Menus         []plugins.Menu `json:"menus"`
+		Status        plugins.Status `json:"status"`
 	}
 	out := []pluginView{}
 	for _, rec := range records {
@@ -470,6 +533,16 @@ func (s *Server) handlePluginsList(w http.ResponseWriter, r *http.Request) {
 		}
 		if mf, err := plugins.LoadManifest(filepath.Join(s.cfg.Home, "plugins", rec.Name)); err == nil {
 			view.Menus = mf.Menus
+			// 标题/描述以 manifest 为准：插件升级后数据库里的旧标题可能还没更新；
+			// 同时把英文标题/描述带出去，前端按当前界面语言选择展示。
+			if mf.Title != "" {
+				view.Title = mf.Title
+			}
+			if mf.Description != "" {
+				view.Description = mf.Description
+			}
+			view.TitleEn = mf.TitleEn
+			view.DescriptionEn = mf.DescriptionEn
 		}
 		out = append(out, view)
 	}
@@ -593,8 +666,18 @@ func (s *Server) handleStoreList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range items {
-		_, installed := s.db.GetPlugin(items[i].Name)
+		rec, installed := s.db.GetPlugin(items[i].Name)
 		items[i].Installed = installed
+		if !installed {
+			continue
+		}
+		// 以磁盘上实际安装的 manifest 版本为准（数据库版本可能因手动替换目录而过时），
+		// 读不到时退回数据库记录。
+		items[i].InstalledVersion = rec.Version
+		if mf, err := plugins.LoadManifest(filepath.Join(s.cfg.Home, "plugins", items[i].Name)); err == nil {
+			items[i].InstalledVersion = mf.Version
+		}
+		items[i].UpdateAvailable = plugins.CompareVersions(items[i].InstalledVersion, items[i].Version) < 0
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"store": items})
 }
@@ -606,11 +689,15 @@ func (s *Server) handleStoreInstall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "商城不存在该插件"})
 		return
 	}
-	if err := s.installBundled(name); err != nil {
+	res, err := s.installBundled(name)
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "plugin": name})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "plugin": name, "updated": res.Updated,
+		"version": res.Version, "restarted": res.Restarted,
+	})
 }
 
 // ---------- 设置 ----------
@@ -648,7 +735,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // 主题白名单（莫奈配色预设）
-var themeNames = map[string]bool{"sage": true, "ocean": true, "rose": true, "lilac": true}
+var themeNames = map[string]bool{"sage": true, "ocean": true, "rose": true, "lilac": true, "mono": true}
 
 // handleSettingsPut 保存面板设置（空闲退出时间 / 主题 / 监听端口）。
 func (s *Server) handleSettingsPut(w http.ResponseWriter, r *http.Request) {

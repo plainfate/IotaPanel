@@ -19,6 +19,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -28,6 +29,7 @@ import (
 	"errors"
 	"hash"
 	"html"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -67,8 +69,12 @@ type Server struct {
 	setupGrd *loginGuard // 向导令牌校验失败锁定
 	setupMu  sync.Mutex  // 保护 setupToken 的并发读写（初始化完成时作废）
 	setupTok string      // 当前向导令牌（初始化完成后置空）
-	start    time.Time
-	log      *slog.Logger
+	// installMu 串行化内嵌插件的安装/更新：两个并发请求（双击、两个标签页、
+	// 初始化流程与插件中心同时装同一个插件）若同时停插件、替换目录、登记数据库，
+	// 会互相踩到「停止运行中的插件失败」或半更新的状态。
+	installMu sync.Mutex
+	start     time.Time
+	log       *slog.Logger
 
 	// 设置页可改的两项放在自己这里加锁保护：
 	// cfg 是指向启动配置的共享指针，直接在请求线程里改它，就与其它请求线程的读取
@@ -181,8 +187,46 @@ func (s *Server) Handler() http.Handler {
 	// 插件网关：/p/<插件名>/* 支持任意方法（GET 页面、POST 插件 API 等）
 	mux.Handle("/p/", http.HandlerFunc(s.handlePluginGateway))
 	mux.HandleFunc("/", s.handleUI)
-	// 顺序：安全响应头（最外层）→ 访问日志 → CSRF 校验 → 路由
-	return s.logRequests(s.securityHeaders(s.csrfCheck(mux)))
+	// 顺序：请求体限制（最外层）→ 安全响应头 → 访问日志 → CSRF 校验 → 路由
+	return s.limitAPIBody(s.logRequests(s.securityHeaders(s.csrfCheck(mux))))
+}
+
+// maxAPIBodyBytes 是核心 API 的请求体上限（64 KiB）。
+//
+// 登录等接口在认证之前就会解码 JSON，若不设上限，匿名请求可以提交超大请求体
+// 把只有 48MB 堆上限的核心撑爆（实测 32MB 请求体会被完整读入）。
+// 插件网关（/p/）不在此列：文件上传等大流量走那里，由插件自行限制。
+const maxAPIBodyBytes = 64 << 10
+
+// limitAPIBody 给 /api/ 路径的请求体加大小上限，超限直接 413。
+func (s *Server) limitAPIBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") || r.Body == nil || r.Body == http.NoBody {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.ContentLength > maxAPIBodyBytes {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（上限 64 KiB）"})
+			return
+		}
+		if r.ContentLength < 0 {
+			// 分块传输没有长度声明：最多读上限+1 字节，超了直接拒绝，
+			// 否则会把整个（可能无限大的）请求体读进内存。
+			data, err := io.ReadAll(io.LimitReader(r.Body, maxAPIBodyBytes+1))
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "读取请求体失败"})
+				return
+			}
+			if len(data) > maxAPIBodyBytes {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（上限 64 KiB）"})
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
+		} else {
+			r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // noAuthPlugins 允许「免面板登录」的插件白名单（按插件目录名）。
@@ -369,7 +413,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", sw.status,
-			"remote", clientIP(r),
+			"remote", s.clientIP(r),
 			"ms", time.Since(start).Milliseconds(),
 		)
 	})

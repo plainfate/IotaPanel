@@ -19,6 +19,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,6 +98,9 @@ func TestBuildShellEnvWhitelist(t *testing.T) {
 	t.Setenv("HOME", "/root")
 	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("LANG", "")
+	// 宿主机 TERM 可能是 dumb（CI、无终端环境）；此时必须回落到 xterm-256color，
+	// 否则测试会依赖运行环境而不是被测逻辑。
+	t.Setenv("TERM", "dumb")
 
 	env := buildShellEnv()
 	joined := strings.Join(env, "\n")
@@ -110,5 +114,34 @@ func TestBuildShellEnvWhitelist(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("缺少环境变量 %q:\n%s", want, joined)
 		}
+	}
+}
+
+// TestDefaultHome 守住「systemd 下没有 HOME 时，终端不要落在插件目录」：
+// 面板服务通常不带 HOME 环境变量，旧实现会让 shell 继承 plugins/terminal；
+// 现在应解析到当前用户家目录（root 通常为 /root）。
+func TestDefaultHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	got := defaultHome()
+	if got == "" || !filepath.IsAbs(got) {
+		t.Fatalf("defaultHome() = %q，期望一个绝对路径", got)
+	}
+
+	// HOME 明确指向存在的目录时优先使用它
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	if got := defaultHome(); got != dir {
+		t.Fatalf("HOME=%q 时 defaultHome() = %q，期望 %q", dir, got, dir)
+	}
+}
+
+// TestBuildShellEnvHomeFallback 守住 HOME 缺失时 shell 环境仍带 HOME，
+// 避免交互式 shell 把家目录当成空值。
+func TestBuildShellEnvHomeFallback(t *testing.T) {
+	t.Setenv("HOME", "")
+	env := buildShellEnv()
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "HOME=") {
+		t.Fatalf("HOME 缺失时 buildShellEnv 应补上 HOME:\n%s", joined)
 	}
 }

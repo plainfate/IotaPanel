@@ -131,7 +131,7 @@ func TestPrintCLIHelpListsSubcommands(t *testing.T) {
 	out := captureStdout(t, printCLIHelp)
 	for _, want := range []string{
 		"panel start", "panel stop", "panel restart", "panel status",
-		"panel log", "panel uninstall", "panel version", "panel help",
+		"panel log", "panel reset-password", "panel uninstall", "panel version", "panel help",
 		serviceName,
 	} {
 		if !strings.Contains(out, want) {

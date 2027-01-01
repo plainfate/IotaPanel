@@ -18,162 +18,338 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>资源监控</title>
+<title data-i18n="pageTitle">资源监控</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
+<script src="/js/panel-theme.js"></script>
+<script>
+window.PLUGIN_I18N = {
+  'zh-CN': {
+    pageTitle: '资源监控',
+    connecting: '连接中…',
+    hostLabel: '主机',
+    uptimeLabel: '运行时长 {dur}',
+    updatedLabel: '最近更新 {time}',
+    refresh: '刷新',
+    refreshTitle: '立即刷新 (R)',
+    refreshing: '刷新中…',
+    errBanner: '连接已中断，正在自动重连…',
+    retryNow: '立即重连',
+    cpuUsage: 'CPU 使用率',
+    memLabel: '内存',
+    diskLabel: '磁盘 /',
+    loadLabel: '系统负载',
+    loadRange: '1 / 5 / 15 分钟',
+    netRate: '网络速率',
+    realtime: '实时',
+    uploadLabel: '上行',
+    netTotalShort: '累计 -',
+    coresTitle: 'CPU 各核',
+    trendTitle: 'CPU / 网络趋势',
+    trendRange: '近 60 次采样',
+    trendAria: 'CPU 与网络下行趋势图（悬停或滑动查看数值）',
+    legendCpu: 'CPU %',
+    legendRx: '下行速率',
+    procTitle: '进程 TOP（按 CPU 排序）',
+    colName: '名称',
+    colCpu: 'CPU %',
+    colRss: '常驻内存',
+    ifaceTitle: '网卡明细',
+    colIface: '网卡',
+    colDown: '下行',
+    colUp: '上行',
+    colTotalRx: '累计接收',
+    colTotalTx: '累计发送',
+    loading: '加载中…',
+    stLive: '实时',
+    stOffline: '连接中断',
+    stRetry: '重试中…',
+    errDetail: '与插件的连接已中断（{msg}），正在自动重连…',
+    netError: '网络错误',
+    coresCount: '{n} 核',
+    quotaCores: 'cgroup 限额 {n} 核',
+    logicalCores: '逻辑核心 {n} 个',
+    noCpuData: '未采集到 CPU 数据',
+    coresAvail: '（可用 {n} 核）',
+    memCgroup: '· cgroup 限额',
+    memUsage: '{used} / {total}（可用 {avail}）',
+    swapInfo: ' · 交换 {pct}%',
+    noSwap: ' · 无交换分区',
+    loadPerCore: ' · 每核 {v}',
+    netTotal: '累计 ↓{rx} ↑{tx}',
+    topN: '前 {n} 名',
+    durD: '{n}天 ',
+    durH: '{n}时 ',
+    durM: '{n}分',
+    noCoreData: '未采集到各核数据',
+    noProcData: '无进程数据（非 Linux 平台或权限不足）',
+    noIfaceData: '无网卡数据',
+    containerNote: '容器环境：内存与 CPU 配额已按 cgroup 限额校正，负载与运行时长仍为主机口径。',
+    degradedNote: '当前平台部分指标不可用：{list}',
+    ttSample: '采样 #{n} · {time}',
+    ttCpu: 'CPU：{v}',
+    ttRx: '下行：{v}'
+  },
+  'en': {
+    pageTitle: 'Resource Monitor',
+    connecting: 'Connecting…',
+    hostLabel: 'Host',
+    uptimeLabel: 'Uptime {dur}',
+    updatedLabel: 'Updated {time}',
+    refresh: 'Refresh',
+    refreshTitle: 'Refresh now (R)',
+    refreshing: 'Refreshing…',
+    errBanner: 'Connection lost, reconnecting…',
+    retryNow: 'Reconnect now',
+    cpuUsage: 'CPU Usage',
+    memLabel: 'Memory',
+    diskLabel: 'Disk /',
+    loadLabel: 'Load Average',
+    loadRange: '1 / 5 / 15 min',
+    netRate: 'Network Rate',
+    realtime: 'Live',
+    uploadLabel: 'upload',
+    netTotalShort: 'Total -',
+    coresTitle: 'CPU Cores',
+    trendTitle: 'CPU / Network Trend',
+    trendRange: 'Last 60 samples',
+    trendAria: 'CPU and network download trend chart (hover or swipe for values)',
+    legendCpu: 'CPU %',
+    legendRx: 'Download',
+    procTitle: 'Top Processes (by CPU)',
+    colName: 'Name',
+    colCpu: 'CPU %',
+    colRss: 'RSS Memory',
+    ifaceTitle: 'Interfaces',
+    colIface: 'Interface',
+    colDown: 'Down',
+    colUp: 'Up',
+    colTotalRx: 'Total RX',
+    colTotalTx: 'Total TX',
+    loading: 'Loading…',
+    stLive: 'Live',
+    stOffline: 'Offline',
+    stRetry: 'Retrying…',
+    errDetail: 'Connection to plugin lost ({msg}), reconnecting…',
+    netError: 'network error',
+    coresCount: '{n} cores',
+    quotaCores: 'cgroup limit {n} cores',
+    logicalCores: '{n} logical cores',
+    noCpuData: 'No CPU data collected',
+    coresAvail: '({n} available)',
+    memCgroup: '· cgroup limit',
+    memUsage: '{used} / {total} ({avail} available)',
+    swapInfo: ' · Swap {pct}%',
+    noSwap: ' · No swap',
+    loadPerCore: ' · {v} per core',
+    netTotal: 'Total ↓{rx} ↑{tx}',
+    topN: 'Top {n}',
+    durD: '{n}d ',
+    durH: '{n}h ',
+    durM: '{n}m',
+    noCoreData: 'No per-core data collected',
+    noProcData: 'No process data (non-Linux platform or insufficient permission)',
+    noIfaceData: 'No network interface data',
+    containerNote: 'Container environment: CPU and memory are adjusted for cgroup limits; load and uptime reflect the host.',
+    degradedNote: 'Some metrics unavailable on this platform: {list}',
+    ttSample: 'Sample #{n} · {time}',
+    ttCpu: 'CPU: {v}',
+    ttRx: 'Download: {v}'
+  }
+};
+</script>
+<script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-plugin-ui.js"></script>
 <style>
-  :root { --bg:#f6f4ef; --panel:#ffffff; --panel2:#f1f2ec; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; --accent-hi:#5e7f58; --ok:#7fa05e; --warn:#d9a441; --danger:#c2715f; --track:#f0eee7; }
+  /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
+     这里只写本页布局，不再自带色板。 */
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; padding:20px 24px 28px; font-size:14px; }
+  body { background:var(--bg); color:var(--text); font-family:var(--font-sans); font-size:var(--fs-md);
+    line-height:var(--line); padding:var(--space-5) var(--space-6); overflow-x:hidden; }
 
   /* ---------- 顶栏 ---------- */
-  .hdr { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-bottom:14px; }
-  .hdr h1 { font-size:17px; font-weight:700; }
-  .pill { display:inline-flex; align-items:center; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:99px; padding:4px 11px; font-size:12px; color:var(--muted); }
-  .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+  .hdr { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2) var(--space-4); margin-bottom:var(--space-4); }
+  .hdr h1 { font-size:var(--fs-xl); font-weight:700; }
+  .pill { display:inline-flex; align-items:center; gap:var(--space-2); background:var(--panel); border:1px solid var(--border);
+    border-radius:var(--radius-pill); padding:var(--space-1) var(--space-3); font-size:var(--fs-sm); color:var(--muted); max-width:100%; }
+  .pill b { overflow:hidden; text-overflow:ellipsis; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); flex-shrink:0; }
   .dot.bad { background:var(--danger); }
   .dot.warn { background:var(--warn); }
-  .meta { margin-left:auto; font-size:12px; color:var(--muted); display:flex; gap:14px; align-items:center; }
+  .meta { margin-left:auto; font-size:var(--fs-sm); color:var(--muted); display:flex; gap:var(--space-4); align-items:center; flex-wrap:wrap; }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
   .dot.live { animation:pulse 2s ease-in-out infinite; }
 
   /* ---------- 横幅 ---------- */
-  .banner { display:none; margin-bottom:14px; padding:11px 14px; border-radius:10px; font-size:13px; line-height:1.6; border:1px solid; }
-  .banner.show { display:block; }
-  .banner.err { background:#fbf1ee; border-color:#e8c7bd; color:#9c5140; }
-  .banner.info { background:#f4f6ef; border-color:#dfe4d3; color:#5f6b4f; }
-  .banner .btn { margin-left:10px; }
+  .banner { display:none; margin-bottom:var(--space-4); padding:var(--space-3) var(--space-4); border-radius:var(--radius);
+    font-size:var(--fs-base); line-height:var(--line); border:1px solid; overflow-wrap:anywhere; }
+  .banner.show { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-2); }
+  .banner.err { background:var(--danger-soft); border-color:var(--danger); color:var(--danger); }
+  .banner.info { background:var(--ok-soft); border-color:var(--ok); color:var(--ok); }
 
   /* ---------- 卡片 ---------- */
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:12px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px 16px; min-width:0; }
-  .card h3 { font-size:12.5px; color:var(--muted); font-weight:500; margin-bottom:8px; display:flex; justify-content:space-between; gap:8px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:var(--space-3); margin-bottom:var(--space-3); }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:var(--radius);
+    padding:var(--space-4); min-width:0; box-shadow:var(--shadow); }
+  .card h3 { font-size:var(--fs-sm); color:var(--muted); font-weight:500; margin-bottom:var(--space-2); display:flex; justify-content:space-between; flex-wrap:wrap; gap:var(--space-2); }
   .big { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.15; }
-  .big small { font-size:12.5px; font-weight:500; color:var(--muted); }
-  .sub2 { font-size:12px; color:var(--muted); margin-top:7px; font-variant-numeric:tabular-nums; }
-  .track { height:7px; background:var(--track); border-radius:99px; overflow:hidden; margin-top:9px; }
-  .bar { height:100%; width:0%; border-radius:99px; background:linear-gradient(90deg,var(--accent),var(--ok)); transition:width .6s cubic-bezier(.22,.61,.36,1), background .3s; }
-  .bar.warn { background:linear-gradient(90deg,#dcb457,#d9a441); }
-  .bar.danger { background:linear-gradient(90deg,#d08a76,#c2715f); }
+  .sub2 { font-size:var(--fs-sm); color:var(--muted); margin-top:var(--space-2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .track { height:7px; background:var(--bg-2); border-radius:var(--radius-pill); overflow:hidden; margin-top:var(--space-3); }
+  .bar { height:100%; width:0%; border-radius:var(--radius-pill); background:var(--accent); transition:width .6s cubic-bezier(.22,.61,.36,1), background .3s; }
+  .bar.warn { background:var(--warn); }
+  .bar.danger { background:var(--danger); }
   .val-warn { color:var(--warn); }
   .val-danger { color:var(--danger); }
 
   /* ---------- 分区 ---------- */
-  .cols { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:12px; margin-bottom:12px; }
+  .cols { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:var(--space-3); margin-bottom:var(--space-3); }
   @media (max-width:860px) { .cols { grid-template-columns:1fr; } }
-  .cores { display:grid; grid-template-columns:repeat(auto-fill,minmax(88px,1fr)); gap:8px; }
-  .core { background:var(--panel2); border-radius:8px; padding:7px 9px; font-size:12px; }
-  .core .lbl { display:flex; justify-content:space-between; color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:5px; }
-  .core .ctrack { height:5px; background:#e9e7e0; border-radius:99px; overflow:hidden; }
-  .core .cbar { height:100%; width:0%; border-radius:99px; background:var(--accent); transition:width .6s cubic-bezier(.22,.61,.36,1), background .3s; }
+  .cores { display:grid; grid-template-columns:repeat(auto-fill,minmax(88px,1fr)); gap:var(--space-2); }
+  .core { background:var(--panel-2); border-radius:var(--radius-sm); padding:var(--space-2); font-size:var(--fs-sm); }
+  .core .lbl { display:flex; justify-content:space-between; color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:var(--space-1); }
+  .core .ctrack { height:5px; background:var(--border); border-radius:var(--radius-pill); overflow:hidden; }
+  .core .cbar { height:100%; width:0%; border-radius:var(--radius-pill); background:var(--accent); transition:width .6s cubic-bezier(.22,.61,.36,1), background .3s; }
   .core .cbar.warn { background:var(--warn); }
   .core .cbar.danger { background:var(--danger); }
-  #trend { width:100%; height:118px; display:block; margin-top:6px; }
+  .chart-box { position:relative; }
+  #trend { width:100%; height:118px; display:block; margin-top:var(--space-2); touch-action:pan-y; }
+  .chart-tip { position:fixed; z-index:1000; display:none; pointer-events:none; background:var(--panel); color:var(--text);
+    border:1px solid var(--border); border-radius:var(--radius-sm); padding:6px 10px; font-size:var(--fs-xs,12px);
+    box-shadow:var(--shadow); line-height:1.5; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .legend { display:flex; gap:var(--space-4); flex-wrap:wrap; }
 
   /* ---------- 表格 ---------- */
-  .card.wide { margin-bottom:12px; }
-  table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }
+  .card.wide { margin-bottom:var(--space-3); }
+  .tbl-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; max-width:100%; }
+  table { width:100%; border-collapse:collapse; font-size:var(--fs-base); }
+  th, td { text-align:left; padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); white-space:nowrap; }
   th { color:var(--muted); font-weight:500; }
-  tbody tr:hover td { background:var(--panel2); }
+  tbody tr:hover td { background:var(--panel-2); }
   tbody tr:last-child td { border-bottom:none; }
-  .num { text-align:right; font-family:ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .num { text-align:right; font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
   .pname { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
-  .bar-mini { display:inline-block; width:70px; height:5px; background:var(--track); border-radius:99px; overflow:hidden; vertical-align:middle; margin-right:8px; }
-  .bar-mini i { display:block; height:100%; background:var(--accent); border-radius:99px; transition:width .5s ease; }
-  .rate { font-family:ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .bar-mini { display:inline-block; width:70px; height:5px; background:var(--bg-2); border-radius:var(--radius-pill); overflow:hidden; vertical-align:middle; margin-right:var(--space-2); }
+  .bar-mini i { display:block; height:100%; background:var(--accent); border-radius:var(--radius-pill); transition:width .5s ease; }
+  .rate { font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
   .down { color:var(--accent-hi); }
-  .up { color:#a8763f; }
-  .empty { color:var(--muted); font-size:13px; }
+  .up { color:var(--warn); }
+  .empty { color:var(--muted); font-size:var(--fs-base); }
 
   /* ---------- 按钮 ---------- */
-  .btn { background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:4px 12px; font-size:12.5px; cursor:pointer; }
+  .btn { background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:var(--radius-sm);
+    padding:var(--space-1) var(--space-3); min-height:34px; font-size:var(--fs-sm); font-family:inherit; cursor:pointer; transition:var(--transition); }
   .btn:hover { border-color:var(--accent); color:var(--accent-hi); }
-  .btn:disabled { opacity:.5; cursor:default; }
+  .btn:disabled { opacity:.55; cursor:default; }
+
+  @media (max-width:720px) {
+    body { padding:var(--space-3); }
+    .hdr { gap:var(--space-2); }
+    .hdr h1 { flex:1 1 100%; }
+    .meta { margin-left:0; gap:var(--space-2) var(--space-3); width:100%; }
+    .cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-2); }
+    .card { padding:var(--space-3); }
+    .big { font-size:22px; }
+    .cores { grid-template-columns:repeat(auto-fill,minmax(74px,1fr)); }
+    .btn { min-height:44px; padding:var(--space-2) var(--space-4); }
+    .banner.show { align-items:flex-start; flex-direction:column; }
+    th, td { padding:var(--space-2); font-size:var(--fs-sm); }
+    .bar-mini { width:40px; margin-right:4px; }
+    .pname { max-width:140px; }
+  }
 </style>
 </head>
 <body>
   <div class="hdr">
-    <h1>📈 资源监控</h1>
+    <h1>📈 <span data-i18n="pageTitle">资源监控</span></h1>
     <span class="pill"><span class="dot live" id="status-dot"></span><span id="status-text">连接中…</span></span>
-    <span class="pill">主机 <b id="host" style="color:var(--text)">-</b></span>
+    <span class="pill"><span data-i18n="hostLabel">主机</span> <b id="host" style="color:var(--text)">-</b></span>
     <div class="meta">
       <span id="meta-cores">-</span>
       <span id="meta-uptime">运行时长 -</span>
       <span id="meta-time">最近更新 -</span>
-      <button class="btn" id="btn-refresh" title="立即刷新">刷新</button>
+      <button class="btn" id="btn-refresh" type="button" title="立即刷新 (R)" data-i18n="refresh" data-i18n-title="refreshTitle">刷新</button>
     </div>
   </div>
 
   <div class="banner err" id="banner-err">
     <span id="banner-err-text">连接已中断，正在自动重连…</span>
-    <button class="btn" id="btn-retry">立即重连</button>
+    <button class="btn" id="btn-retry" type="button" data-i18n="retryNow">立即重连</button>
   </div>
   <div class="banner info" id="banner-info"><span id="banner-info-text"></span></div>
 
   <!-- 关键指标：一眼可见 -->
   <div class="cards">
     <div class="card">
-      <h3>CPU 使用率 <span class="muted" id="cpu-note"></span></h3>
+      <h3><span data-i18n="cpuUsage">CPU 使用率</span> <span class="muted" id="cpu-note"></span></h3>
       <div class="big" id="cpu">-</div>
       <div class="track"><div class="bar" id="cpu-bar"></div></div>
       <div class="sub2" id="cpu-sub">-</div>
     </div>
     <div class="card">
-      <h3>内存 <span class="muted" id="mem-note"></span></h3>
+      <h3><span data-i18n="memLabel">内存</span> <span class="muted" id="mem-note"></span></h3>
       <div class="big" id="mem">-</div>
       <div class="track"><div class="bar" id="mem-bar"></div></div>
       <div class="sub2" id="mem-sub">-</div>
     </div>
     <div class="card">
-      <h3>磁盘 /</h3>
+      <h3 data-i18n="diskLabel">磁盘 /</h3>
       <div class="big" id="disk">-</div>
       <div class="track"><div class="bar" id="disk-bar"></div></div>
       <div class="sub2" id="disk-sub">-</div>
     </div>
     <div class="card">
-      <h3>系统负载</h3>
+      <h3 data-i18n="loadLabel">系统负载</h3>
       <div class="big" id="loads">-</div>
       <div class="track"><div class="bar" id="load-bar"></div></div>
       <div class="sub2" id="load-sub">1 / 5 / 15 分钟</div>
     </div>
     <div class="card">
-      <h3>网络速率 <span class="muted">实时</span></h3>
+      <h3><span data-i18n="netRate">网络速率</span> <span class="muted" data-i18n="realtime">实时</span></h3>
       <div class="big rate down" id="net-rx">-</div>
-      <div class="sub2"><span class="rate up" id="net-tx">-</span> 上行</div>
+      <div class="sub2"><span class="rate up" id="net-tx">-</span> <span data-i18n="uploadLabel">上行</span></div>
       <div class="sub2" id="net-sub">累计 -</div>
     </div>
   </div>
 
   <div class="cols">
     <div class="card">
-      <h3>CPU 各核 <span class="muted" id="cores-note"></span></h3>
+      <h3><span data-i18n="coresTitle">CPU 各核</span> <span class="muted" id="cores-note"></span></h3>
       <div class="cores" id="cores"></div>
     </div>
     <div class="card">
-      <h3>CPU / 网络趋势 <span class="muted">近 60 次采样</span></h3>
-      <canvas id="trend"></canvas>
-      <div class="sub2"><span style="color:var(--accent)">■</span> CPU %　<span style="color:#a8763f">■</span> 下行速率</div>
+      <h3><span data-i18n="trendTitle">CPU / 网络趋势</span> <span class="muted" data-i18n="trendRange">近 60 次采样</span></h3>
+      <div class="chart-box">
+        <canvas id="trend" aria-label="CPU 与网络下行趋势图" data-i18n-aria="trendAria"></canvas>
+      </div>
+      <div class="sub2 legend"><span><span style="color:var(--accent)">■</span> <span data-i18n="legendCpu">CPU %</span></span><span><span style="color:var(--warn)">■</span> <span data-i18n="legendRx">下行速率</span></span></div>
     </div>
   </div>
 
   <div class="card wide">
-    <h3>进程 TOP（按 CPU 排序） <span class="muted" id="proc-note"></span></h3>
+    <h3><span data-i18n="procTitle">进程 TOP（按 CPU 排序）</span> <span class="muted" id="proc-note"></span></h3>
+    <div class="tbl-wrap">
     <table>
-      <thead><tr><th>PID</th><th>名称</th><th class="num">CPU %</th><th class="num">常驻内存</th></tr></thead>
-      <tbody id="proc-body"><tr><td colspan="4" class="empty">加载中…</td></tr></tbody>
+      <thead><tr><th>PID</th><th data-i18n="colName">名称</th><th class="num" data-i18n="colCpu">CPU %</th><th class="num" data-i18n="colRss">常驻内存</th></tr></thead>
+      <tbody id="proc-body"><tr><td colspan="4" class="empty" data-i18n="loading">加载中…</td></tr></tbody>
     </table>
+    </div>
   </div>
 
   <div class="card wide">
-    <h3>网卡明细</h3>
+    <h3 data-i18n="ifaceTitle">网卡明细</h3>
+    <div class="tbl-wrap">
     <table>
-      <thead><tr><th>网卡</th><th class="num">下行</th><th class="num">上行</th><th class="num">累计接收</th><th class="num">累计发送</th></tr></thead>
-      <tbody id="iface-body"><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+      <thead><tr><th data-i18n="colIface">网卡</th><th class="num" data-i18n="colDown">下行</th><th class="num" data-i18n="colUp">上行</th><th class="num" data-i18n="colTotalRx">累计接收</th><th class="num" data-i18n="colTotalTx">累计发送</th></tr></thead>
+      <tbody id="iface-body"><tr><td colspan="5" class="empty" data-i18n="loading">加载中…</td></tr></tbody>
     </table>
+    </div>
   </div>
+
+<div class="chart-tip" id="trend-tip"></div>
 
 <script>
 /* ================= 工具 ================= */
 const $ = (id) => document.getElementById(id);
+const t = (key, vars) => MPI18N.t(key, vars);
 
 function fmtSize(n) {
   if (n == null || isNaN(n)) return '-';
@@ -194,30 +370,30 @@ function esc(s) {
 function fmtDuration(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
-  return (d > 0 ? d + '天 ' : '') + h + '时 ' + m + '分';
+  return (d > 0 ? t('durD', { n: d }) : '') + t('durH', { n: h }) + t('durM', { n: m });
 }
 
 /* ================= 平滑数值 =================
    每次轮询只更新目标值，由 rAF 逐帧逼近，避免 21% → 47% 的硬跳。 */
 const tweens = new Map();
 function tweenNum(id, value, fmt, cls) {
-  let t = tweens.get(id);
-  if (!t) { t = { cur: value, target: value, fmt, cls: null }; tweens.set(id, t); }
-  t.target = value; t.fmt = fmt;
-  if (cls !== undefined && t.cls !== cls) {
-    t.cls = cls;
+  let tw = tweens.get(id);
+  if (!tw) { tw = { cur: value, target: value, fmt, cls: null }; tweens.set(id, tw); }
+  tw.target = value; tw.fmt = fmt;
+  if (cls !== undefined && tw.cls !== cls) {
+    tw.cls = cls;
     const el = $(id);
     if (el) el.className = el.className.replace(/\s*val-(warn|danger)/g, '') + (cls ? ' ' + cls : '');
   }
 }
 function tweenFrame() {
-  tweens.forEach((t, id) => {
-    if (t.cur == null) t.cur = t.target;
-    const delta = t.target - t.cur;
-    if (Math.abs(delta) < Math.abs(t.target) * 0.0015 + 0.008) t.cur = t.target;
-    else t.cur += delta * 0.2;
+  tweens.forEach((tw, id) => {
+    if (tw.cur == null) tw.cur = tw.target;
+    const delta = tw.target - tw.cur;
+    if (Math.abs(delta) < Math.abs(tw.target) * 0.0015 + 0.008) tw.cur = tw.target;
+    else tw.cur += delta * 0.2;
     const el = $(id);
-    if (el) el.textContent = t.fmt(t.cur);
+    if (el) el.textContent = tw.fmt(tw.cur);
   });
   requestAnimationFrame(tweenFrame);
 }
@@ -237,10 +413,10 @@ function levelClass(pct, warnAt, dangerAt) {
 }
 
 /* ================= 趋势图 ================= */
-const hist = { cpu: [], rx: [] };
+const hist = { cpu: [], rx: [], time: [] };
 function pushHist(arr, v) { arr.push(isFinite(v) ? v : 0); if (arr.length > 60) arr.shift(); }
 
-function drawTrend() {
+function drawTrend(hoverIdx) {
   const cv = $('trend');
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth || 320, h = cv.clientHeight || 118;
@@ -251,7 +427,7 @@ function drawTrend() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   // 网格
-  ctx.strokeStyle = '#eae7df'; ctx.lineWidth = 1;
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#eae7df'; ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const y = Math.round(h * i / 4) + .5;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
@@ -266,17 +442,47 @@ function drawTrend() {
     });
     ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.stroke();
   };
+  const css = getComputedStyle(document.documentElement);
+  const cpuColor = css.getPropertyValue('--accent').trim() || '#7d9b76';
+  const rxColor = css.getPropertyValue('--warn').trim() || '#a8763f';
   const rxMax = Math.max(1, ...hist.rx);
-  plot(hist.rx, rxMax, '#a8763f');   // 网络先画，CPU 压在上层
-  plot(hist.cpu, 100, '#7d9b76');
+  plot(hist.rx, rxMax, rxColor);   // 网络先画，CPU 压在上层
+  plot(hist.cpu, 100, cpuColor);
+  if (hoverIdx != null && hoverIdx >= 0 && hoverIdx < hist.cpu.length) {
+    const x = hist.cpu.length > 1 ? w * hoverIdx / (hist.cpu.length - 1) : w / 2;
+    ctx.strokeStyle = cpuColor; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
 }
+
+// 趋势图悬停 / 触控滑动提示：横向查看数值，纵向不影响页面滚动
+const trendCv = $('trend'), trendTip = $('trend-tip');
+function showTrendTip(e) {
+  if (!hist.cpu.length) return;
+  const rect = trendCv.getBoundingClientRect();
+  const w = rect.width || 1;
+  const n = hist.cpu.length;
+  const idx = Math.max(0, Math.min(n - 1, Math.round((e.clientX - rect.left) / w * Math.max(1, n - 1))));
+  trendTip.innerHTML = esc(t('ttSample', { n: idx + 1, time: hist.time[idx] || '-' })) + '<br>' +
+    '<span style="color:var(--accent)">●</span> ' + esc(t('ttCpu', { v: hist.cpu[idx].toFixed(1) + '%' })) + '<br>' +
+    '<span style="color:var(--warn)">●</span> ' + esc(t('ttRx', { v: fmtRate(hist.rx[idx]) }));
+  trendTip.style.display = 'block';
+  const tw = trendTip.offsetWidth || 160;
+  let left = e.clientX + 12;
+  if (left + tw > window.innerWidth - 8) left = e.clientX - tw - 12;
+  trendTip.style.left = Math.max(8, left) + 'px';
+  trendTip.style.top = Math.max(8, e.clientY - trendTip.offsetHeight - 12) + 'px';
+  drawTrend(idx);
+}
+trendCv.addEventListener('pointermove', showTrendTip);
+trendCv.addEventListener('pointerleave', () => { trendTip.style.display = 'none'; drawTrend(); });
 
 /* ================= 渲染 ================= */
 const cpuCoresEl = $('cores');
 let coreNodes = [];
 
 function renderCores(list) {
-  if (!list || !list.length) { cpuCoresEl.innerHTML = '<div class="empty">未采集到各核数据</div>'; coreNodes = []; return; }
+  if (!list || !list.length) { cpuCoresEl.innerHTML = '<div class="empty">' + esc(t('noCoreData')) + '</div>'; coreNodes = []; return; }
   if (coreNodes.length !== list.length) {
     cpuCoresEl.innerHTML = '';
     coreNodes = list.map((c, i) => {
@@ -301,7 +507,7 @@ function renderCores(list) {
 function renderProcs(list) {
   const tb = $('proc-body');
   if (!list || !list.length) {
-    tb.innerHTML = '<tr><td colspan="4" class="empty">无进程数据（非 Linux 平台或权限不足）</td></tr>';
+    tb.innerHTML = '<tr><td colspan="4" class="empty">' + esc(t('noProcData')) + '</td></tr>';
     return;
   }
   tb.innerHTML = list.map(p => {
@@ -319,7 +525,7 @@ function renderProcs(list) {
 function renderIfaces(ifaces) {
   const tb = $('iface-body');
   const names = Object.keys(ifaces || {}).sort();
-  if (!names.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">无网卡数据</td></tr>'; return; }
+  if (!names.length) { tb.innerHTML = '<tr><td colspan="5" class="empty">' + esc(t('noIfaceData')) + '</td></tr>'; return; }
   tb.innerHTML = names.map(n => {
     const v = ifaces[n] || {};
     return '<tr>' +
@@ -334,13 +540,17 @@ function renderIfaces(ifaces) {
 
 /* ================= 状态与重连 =================
    连续失败 2 次进入断线状态；自动按 2/4/8 秒退避重试，成功后恢复绿色在线。 */
-const state = { fail: 0, timer: null, backoff: 2000, alive: false };
+const state = { fail: 0, timer: null, backoff: 2000, alive: false, statusKey: 'connecting', inFlight: false, errMsg: '' };
+let lastData = null;
 const statusDot = $('status-dot'), statusText = $('status-text');
 
-function setOnline(ok, msg) {
+function renderStatus() { statusText.textContent = t(state.statusKey); }
+
+function setOnline(ok, key) {
   state.alive = ok;
+  state.statusKey = key;
   statusDot.className = 'dot' + (ok ? ' live' : ' bad');
-  statusText.textContent = msg;
+  renderStatus();
   $('banner-err').className = 'banner err' + (ok ? '' : ' show');
   $('btn-retry').disabled = ok;
 }
@@ -354,51 +564,61 @@ function schedule(delay) {
 async function tick() {
   clearTimeout(state.timer);
   if (document.hidden) return;   // 页面不可见时暂停，重新可见后由 visibilitychange 唤醒
+  if (state.inFlight) { schedule(2000); return; }
+  state.inFlight = true;
+  const btnRefresh = $('btn-refresh');
+  btnRefresh.disabled = true;
+  btnRefresh.textContent = t('refreshing');
   try {
     const resp = await fetch('api/stats', { cache: 'no-store' });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    apply(await resp.json());
+    lastData = await resp.json();
+    apply(lastData, true);
     state.fail = 0; state.backoff = 2000;
-    setOnline(true, '实时');
+    setOnline(true, 'stLive');
     schedule(2000);
   } catch (e) {
     state.fail++;
     if (state.fail >= 2) {
-      setOnline(false, '连接中断');
-      $('banner-err-text').textContent =
-        '与插件的连接已中断（' + (e && e.message ? e.message : '网络错误') + '），正在自动重连…';
+      setOnline(false, 'stOffline');
+      state.errMsg = (e && e.message ? e.message : t('netError'));
+      $('banner-err-text').textContent = t('errDetail', { msg: state.errMsg });
       schedule(state.backoff);
       state.backoff = Math.min(state.backoff * 2, 15000);
     } else {
       statusDot.className = 'dot warn';
-      statusText.textContent = '重试中…';
+      state.statusKey = 'stRetry';
+      renderStatus();
       schedule(1000);
     }
+  } finally {
+    state.inFlight = false;
+    btnRefresh.disabled = false;
+    btnRefresh.textContent = t('refresh');
   }
 }
 
-function apply(d) {
+function apply(d, recordHist) {
   const cores = d.cores || (d.core_stats ? d.core_stats.length : 0);
 
   // ---- CPU ----
   const cpu = d.cpu_percent || 0;
   tweenNum('cpu', cpu, v => v.toFixed(1) + '%', levelClass(cpu, 80, 95));
   setBar('cpu-bar', cpu);
-  $('cpu-note').textContent = cores ? cores + ' 核' : '';
+  $('cpu-note').textContent = cores ? t('coresCount', { n: cores }) : '';
   $('cpu-sub').textContent = d.cpu_quota > 0
-    ? 'cgroup 限额 ' + d.cpu_quota.toFixed(2) + ' 核'
-    : (cores ? '逻辑核心 ' + cores + ' 个' : '未采集到 CPU 数据');
-  $('cores-note').textContent = d.cpu_quota > 0 ? '（可用 ' + d.cpu_quota.toFixed(2) + ' 核）' : '';
+    ? t('quotaCores', { n: d.cpu_quota.toFixed(2) })
+    : (cores ? t('logicalCores', { n: cores }) : t('noCpuData'));
+  $('cores-note').textContent = d.cpu_quota > 0 ? t('coresAvail', { n: d.cpu_quota.toFixed(2) }) : '';
   renderCores(d.core_stats || []);
 
   // ---- 内存 ----
   const mem = d.mem || {};
   tweenNum('mem', mem.percent || 0, v => v.toFixed(1) + '%', levelClass(mem.percent, 85, 95));
   setBar('mem-bar', mem.percent);
-  $('mem-note').textContent = mem.cgroup ? '· cgroup 限额' : '';
-  $('mem-sub').textContent = fmtSize(mem.used) + ' / ' + fmtSize(mem.total) +
-    '（可用 ' + fmtSize(mem.available) + '）' +
-    (d.swap && d.swap.total > 0 ? ' · 交换 ' + (d.swap.percent || 0).toFixed(1) + '%' : ' · 无交换分区');
+  $('mem-note').textContent = mem.cgroup ? t('memCgroup') : '';
+  $('mem-sub').textContent = t('memUsage', { used: fmtSize(mem.used), total: fmtSize(mem.total), avail: fmtSize(mem.available) }) +
+    (d.swap && d.swap.total > 0 ? t('swapInfo', { pct: (d.swap.percent || 0).toFixed(1) }) : t('noSwap'));
 
   // ---- 磁盘 ----
   const disk = d.disk || {};
@@ -416,32 +636,36 @@ function apply(d) {
   $('loads').textContent = (load[0] || 0).toFixed(2) + ' / ' + (load[1] || 0).toFixed(2) + ' / ' + (load[2] || 0).toFixed(2);
   const loadPct = cores ? Math.min(100, (load[0] || 0) / cores * 100) : 0;
   setBar('load-bar', loadPct);
-  $('load-sub').textContent = '1 / 5 / 15 分钟' + (cores ? ' · 每核 ' + ((load[0] || 0) / cores).toFixed(2) : '');
+  $('load-sub').textContent = t('loadRange') + (cores ? t('loadPerCore', { v: ((load[0] || 0) / cores).toFixed(2) }) : '');
 
   // ---- 网络 ----
   const net = d.network || {};
   $('net-rx').textContent = fmtRate(net.rx_rate);
   $('net-tx').textContent = fmtRate(net.tx_rate);
-  $('net-sub').textContent = '累计 ↓' + fmtSize(net.total_rx) + ' ↑' + fmtSize(net.total_tx);
+  $('net-sub').textContent = t('netTotal', { rx: fmtSize(net.total_rx), tx: fmtSize(net.total_tx) });
   renderIfaces(net.interfaces);
 
   // ---- 进程 / 各核 / 趋势 ----
   renderProcs(d.processes || []);
-  $('proc-note').textContent = d.processes && d.processes.length ? '前 ' + d.processes.length + ' 名' : '';
-  pushHist(hist.cpu, cpu);
-  pushHist(hist.rx, net.rx_rate || 0);
+  $('proc-note').textContent = d.processes && d.processes.length ? t('topN', { n: d.processes.length }) : '';
+  if (recordHist !== false) {
+    pushHist(hist.cpu, cpu);
+    pushHist(hist.rx, net.rx_rate || 0);
+    hist.time.push(new Date().toLocaleTimeString('en-GB', { hour12: false }));
+    if (hist.time.length > 60) hist.time.shift();
+  }
   drawTrend();
 
   // ---- 顶栏信息 ----
   $('host').textContent = d.hostname || '-';
-  $('meta-cores').textContent = cores ? cores + ' 核' : '';
-  $('meta-uptime').textContent = '运行时长 ' + fmtDuration(d.uptime);
-  $('meta-time').textContent = '最近更新 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  $('meta-cores').textContent = cores ? t('coresCount', { n: cores }) : '';
+  $('meta-uptime').textContent = t('uptimeLabel', { dur: fmtDuration(d.uptime) });
+  $('meta-time').textContent = t('updatedLabel', { time: new Date().toLocaleTimeString(MPI18N.lang() === 'en' ? 'en-US' : 'zh-CN', { hour12: false }) });
 
   // ---- 环境提示（容器 / 平台缺失指标） ----
   const notes = [];
-  if (d.container) notes.push('容器环境：内存与 CPU 配额已按 cgroup 限额校正，负载与运行时长仍为主机口径。');
-  if (d.degraded && d.degraded.length) notes.push('当前平台部分指标不可用：' + d.degraded.join('；'));
+  if (d.container) notes.push(t('containerNote'));
+  if (d.degraded && d.degraded.length) notes.push(t('degradedNote', { list: d.degraded.join(MPI18N.lang() === 'en' ? '; ' : '；') }));
   const info = $('banner-info');
   if (notes.length) { $('banner-info-text').textContent = 'ⓘ ' + notes.join(' '); info.className = 'banner info show'; }
   else info.className = 'banner info';
@@ -451,20 +675,37 @@ function apply(d) {
 $('btn-retry').addEventListener('click', () => {
   state.fail = 0; state.backoff = 2000;
   clearTimeout(state.timer);
-  statusText.textContent = '连接中…';
+  state.statusKey = 'connecting';
+  renderStatus();
   tick();
 });
 $('btn-refresh').addEventListener('click', () => {
   clearTimeout(state.timer);
   tick();
 });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R') {
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+      e.preventDefault();
+      clearTimeout(state.timer);
+      tick();
+    }
+  }
+});
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { clearTimeout(state.timer); tick(); }
 });
-window.addEventListener('resize', drawTrend);
+window.addEventListener('resize', () => drawTrend());
+document.addEventListener('mpi18n:change', () => {
+  renderStatus();
+  if (state.errMsg && state.statusKey === 'stOffline') $('banner-err-text').textContent = t('errDetail', { msg: state.errMsg });
+  if (!state.inFlight) $('btn-refresh').textContent = t('refresh');
+  if (lastData) apply(lastData, false);
+});
 
 /* 每 2 秒刷新一次（后端每秒采样，快照读取无阻塞） */
-setOnline(false, '连接中…');
+setOnline(false, 'connecting');
 $('banner-err').className = 'banner err';   // 首次加载不显示断线横幅
 tick();
 </script>

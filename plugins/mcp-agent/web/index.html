@@ -1,122 +1,264 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MCP Agent · IotaPanel</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="pageTitle">MCP Agent · IotaPanel</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
+<script src="/js/panel-theme.js"></script>
+<script>
+window.PLUGIN_I18N = {
+  'zh-CN': {
+    pageTitle: 'MCP Agent · IotaPanel',
+    brand: '🤖 MCP Agent',
+    heroSub: 'AI 客户端经 MCP 协议读取 / 控制面板（Bearer 令牌认证）',
+    endpointTitle: '连接地址（HTTP POST，JSON-RPC 2.0）',
+    copy: '复制',
+    tokenTitle: '访问令牌',
+    tokenMasked: '••••••••••••••••（默认隐藏）',
+    clickToShow: '点击显示令牌',
+    show: '显示',
+    hide: '隐藏',
+    tokenHintA: '令牌默认不渲染在页面上：本页只服务回环对端，点「显示」才展开，避免截图/投屏时被旁读。令牌保存在插件目录的',
+    tokenHintB: '文件（0600），插件日志里不再打印令牌值，只显示文件路径。如需轮换，删除该文件后重启插件。',
+    pwdHintA: '面板管理员密码不以明文落盘：config.yaml 里只保存',
+    pwdHintB: '（AES-256-GCM 密文，密钥由',
+    pwdHintC: '的 JWT_SECRET 派生），旧版本留下的明文会在保存或启动时自动迁移。',
+    exampleTitle: '客户端配置示例（可直接粘贴到 mcpServers 配置里）',
+    copyExample: '复制配置示例',
+    exampleHintA: '把',
+    exampleHintB: '换成实际地址（经由面板访问即可）；HTTPS 网关开启后请使用',
+    exampleHintC: '。',
+    switchesTitle: '工具开关（保存后重启插件生效）',
+    readLabel: '只读工具',
+    writeLabel: '写操作',
+    writeDesc: 'plugin_action：启动/停止/重启/保持插件存活',
+    shellLabel: '命令执行',
+    shellDesc: 'run_command：AI 可直接在服务器上执行 shell 命令（默认关闭）',
+    shellWarnTitle: '⚠️ 高危开关已开启',
+    shellWarnDesc: 'run_command 允许任何持有令牌的客户端以插件进程权限执行任意命令（30 秒超时、输出截断 1MB）。仅在你明确需要远程排障时打开。',
+    saveRestart: '保存并重启',
+    saving: '保存中…',
+    reload: '放弃修改 / 重新读取',
+    reloading: '读取中…',
+    unsaved: '● 有未保存的更改',
+    onState: '已开启',
+    offState: '已关闭',
+    confirmShell: '开启 run_command 后，任何持有令牌的客户端都能在服务器上执行任意命令。\n\n确认开启？',
+    tokenPlaceholder: '<点上方「显示」后自动填入>',
+    endpointName: '连接地址',
+    tokenName: '访问令牌',
+    exampleName: '配置示例',
+    copyOk: '✓ 已复制{what}',
+    copyFail: '复制失败，请手动选中代码文本复制',
+    loadFail: '加载配置失败：{msg}（令牌不匹配时请重启插件查看新令牌）',
+    savedRestarting: '✓ 开关已保存，正在重启插件…',
+    restartFailed: '✓ 开关已保存，但自动重启失败：{msg}（请到插件详情手动重启）',
+    appliedSummary: '✓ 已重启并生效：只读 {read}，写操作 {write}，命令执行 {shell}',
+    reloadedSummary: '✓ 已重新读取：只读 {read}，写操作 {write}，命令执行 {shell}',
+    saveFailed: '✗ 保存失败：{msg}',
+    saveHint: '快捷键 Ctrl/Cmd+S 可保存并重启'
+  },
+  'en': {
+    pageTitle: 'MCP Agent · IotaPanel',
+    brand: '🤖 MCP Agent',
+    heroSub: 'AI clients read and control the panel over MCP (Bearer token authentication)',
+    endpointTitle: 'Endpoint URL (HTTP POST, JSON-RPC 2.0)',
+    copy: 'Copy',
+    tokenTitle: 'Access Token',
+    tokenMasked: '•••••••••••••••• (hidden by default)',
+    clickToShow: 'Click to reveal token',
+    show: 'Show',
+    hide: 'Hide',
+    tokenHintA: 'The token is hidden by default and this page only serves loopback peers; click "Show" to reveal it so screenshots or screen shares do not leak it. It is stored in the',
+    tokenHintB: 'file (0600) inside the plugin directory. Plugin logs only print the file path, never the token value. To rotate it, delete this file and restart the plugin.',
+    pwdHintA: 'The panel admin password is never written in plaintext: config.yaml only stores',
+    pwdHintB: '(AES-256-GCM ciphertext, keyed from JWT_SECRET in',
+    pwdHintC: '). Plaintext left by older versions is migrated automatically on save or startup.',
+    exampleTitle: 'Client config example (paste directly into mcpServers)',
+    copyExample: 'Copy config example',
+    exampleHintA: 'Replace',
+    exampleHintB: 'with your actual address (reachable via the panel). When the HTTPS gateway is enabled, use',
+    exampleHintC: '.',
+    switchesTitle: 'Tool Switches (restart plugin to apply)',
+    readLabel: 'Read-only tools',
+    writeLabel: 'Write actions',
+    writeDesc: 'plugin_action: start / stop / restart / keep plugins alive',
+    shellLabel: 'Shell execution',
+    shellDesc: 'run_command: lets AI run shell commands directly on the server (off by default)',
+    shellWarnTitle: '⚠️ High-risk switch is ON',
+    shellWarnDesc: 'run_command allows any client holding the token to execute arbitrary commands with the plugin process privileges (30s timeout, 1MB output cap). Only enable it when you explicitly need remote troubleshooting.',
+    saveRestart: 'Save & Restart',
+    saving: 'Saving…',
+    reload: 'Discard changes / Reload',
+    reloading: 'Loading…',
+    unsaved: '● Unsaved changes',
+    onState: 'ON',
+    offState: 'OFF',
+    confirmShell: 'Enabling run_command lets any client with the token run arbitrary commands on this server.\n\nContinue?',
+    tokenPlaceholder: '<Click "Show" above to fill in>',
+    endpointName: 'endpoint URL',
+    tokenName: 'access token',
+    exampleName: 'config example',
+    copyOk: '✓ Copied {what}',
+    copyFail: 'Copy failed. Please select the code text and copy manually.',
+    loadFail: 'Failed to load config: {msg} (if the token does not match, restart the plugin to get a new token)',
+    savedRestarting: '✓ Switches saved, restarting plugin…',
+    restartFailed: '✓ Switches saved, but automatic restart failed: {msg} (please restart manually from plugin details)',
+    appliedSummary: '✓ Restarted and active: read-only {read}, write {write}, shell {shell}',
+    reloadedSummary: '✓ Reloaded: read-only {read}, write {write}, shell {shell}',
+    saveFailed: '✗ Save failed: {msg}',
+    saveHint: 'Tip: Ctrl/Cmd+S saves and restarts'
+  }
+};
+</script>
+<script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-plugin-ui.js"></script>
 <style>
-:root{--bg:#f6f4ef;--card:#ffffff;--text:#33393f;--muted:#7e8a94;--accent:#5e7f58;--ok:#5e7f58;--warn:#b3832a;--err:#c46a5a;--border:#e4e0d6}
+/* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
+   这里只写本页布局，不再自带色板。 */
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;padding:24px;min-height:100vh}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--text);font-family:var(--font-sans);font-size:var(--fs-md);line-height:var(--line);padding:var(--space-5);min-height:100vh;overflow-x:hidden}
 .wrap{max-width:680px;margin:0 auto}
-.band{background:linear-gradient(135deg,#7a9b7a,#5e7f58);border-radius:10px;padding:18px 22px;margin-bottom:16px}
-.band h1{font-size:20px;color:#fff}
-.band .sub{font-size:13px;color:rgba(255,255,255,.85);margin-top:4px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px 20px;margin-bottom:14px}
-.t{color:var(--muted);font-size:13px;margin-bottom:6px}
-.hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6}
-code{background:#f6f4ef;padding:2px 6px;border-radius:4px;color:var(--accent);word-break:break-all;font-size:13px}
-.tok{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.tok code{flex:1;min-width:220px;font-family:ui-monospace,Consolas,monospace}
-pre{background:#f6f4ef;border:1px solid var(--border);border-radius:6px;padding:10px 12px;font-size:12px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--text)}
-button{background:var(--accent);color:#fff;border:none;border-radius:6px;padding:9px 18px;font-size:14px;cursor:pointer;margin-top:12px}
-button:hover{opacity:.9}
+.band{background:var(--accent);border-radius:var(--radius);padding:var(--space-4) var(--space-5);margin-bottom:var(--space-4)}
+.band h1{font-size:var(--fs-xl);color:var(--on-accent)}
+.band .sub{font-size:var(--fs-base);color:var(--on-accent);opacity:.9;margin-top:var(--space-1)}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-4) var(--space-5);margin-bottom:var(--space-4);box-shadow:var(--shadow)}
+.t{color:var(--muted);font-size:var(--fs-base);margin-bottom:var(--space-2)}
+.hint{font-size:var(--fs-sm);color:var(--muted);margin-top:var(--space-2);line-height:var(--line);overflow-wrap:anywhere}
+code{background:var(--bg-2);border:1px solid var(--border);padding:2px var(--space-2);border-radius:var(--radius-sm);color:var(--accent);font-family:var(--font-mono);word-break:break-all;font-size:var(--fs-sm)}
+.tok{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
+.tok code{flex:1;min-width:220px}
+.tok-mask{flex:1;min-width:220px;background:var(--bg-2);border:1px solid var(--border);padding:2px var(--space-2);border-radius:var(--radius-sm);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-sm);cursor:pointer}
+.tok-mask:hover{border-color:var(--accent)}
+pre{background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--space-3);font-size:var(--fs-sm);font-family:var(--font-mono);overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--text);line-height:var(--line);max-width:100%}
+button{background:var(--accent);color:var(--on-accent);border:1px solid var(--accent);border-radius:var(--radius-sm);padding:var(--space-2) var(--space-5);font-size:var(--fs-base);font-family:inherit;cursor:pointer;margin-top:var(--space-3);transition:var(--transition);min-height:40px;max-width:100%}
+button:hover{background:var(--accent-hi);border-color:var(--accent-hi);color:var(--on-accent)}
 button:disabled{opacity:.55;cursor:not-allowed}
-button.ghost{background:#fff;color:var(--accent);border:1px solid var(--accent);padding:6px 12px;font-size:12px;margin-top:0}
-.tog{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--border);font-size:14px}
+button.ghost{background:var(--panel);color:var(--accent-hi);border:1px solid var(--accent);padding:var(--space-2) var(--space-3);font-size:var(--fs-sm);margin-top:0}
+button.ghost:hover{background:var(--accent-soft);color:var(--accent-hi)}
+.actions{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
+.tog{display:flex;justify-content:space-between;align-items:center;gap:var(--space-4);padding:var(--space-3) 0;border-bottom:1px solid var(--border);font-size:var(--fs-md)}
+.tog>div:first-child{min-width:0}
 .tog:last-of-type{border-bottom:none}
-.tog .d{font-size:12px;color:var(--muted);margin-top:2px}
-.tog .state{font-size:12px;font-weight:600;margin-left:8px}
+.tog .d{font-size:var(--fs-sm);color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.tog .state{font-size:var(--fs-sm);font-weight:600;margin-left:var(--space-2);white-space:nowrap}
 .state.on{color:var(--ok)}.state.off{color:var(--muted)}
 .sw{display:flex;align-items:center;flex-shrink:0}
-input[type=checkbox]{width:38px;height:20px;appearance:none;background:#e4e0d6;border-radius:10px;position:relative;cursor:pointer;transition:.2s;flex-shrink:0}
+input[type=checkbox]{width:42px;height:24px;appearance:none;background:var(--border);border-radius:var(--radius-pill);position:relative;cursor:pointer;transition:var(--transition);flex-shrink:0}
 input[type=checkbox]:checked{background:var(--accent)}
-input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;background:#fff;border-radius:50%;transition:.2s}
+input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;background:var(--panel);border-radius:50%;transition:var(--transition)}
 input[type=checkbox]:checked::after{left:20px}
 input[type=checkbox]:disabled{opacity:.5;cursor:not-allowed}
-#msg{margin-top:10px;font-size:13px;min-height:16px}
-#msg.ok{color:var(--ok)}#msg.err{color:var(--err)}
-#dirty{font-size:12px;color:var(--warn);margin-top:10px;min-height:16px}
-.danger{border-color:#d9b45a;background:#faf3e3}
-.danger .t{color:#a07d2a}
+input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#msg{margin-top:var(--space-3);font-size:var(--fs-base);min-height:16px;overflow-wrap:anywhere}
+#msg.ok{color:var(--ok)}#msg.err{color:var(--danger)}
+#dirty{font-size:var(--fs-sm);color:var(--warn);margin-top:var(--space-3);min-height:16px}
+.danger{border-color:var(--warn);background:var(--warn-soft)}
+.danger .t{color:var(--warn)}
+@media (max-width:720px){
+  body{padding:var(--space-3)}
+  .band,.card{padding:var(--space-4)}
+  .tok code,.tok-mask{min-width:100%;flex:1 1 100%}
+  .tog{gap:var(--space-3)}
+  input[type=checkbox]{width:52px;height:30px}
+  input[type=checkbox]::after{width:24px;height:24px;top:3px;left:3px}
+  input[type=checkbox]:checked::after{left:25px}
+  button{min-height:44px}
+  .actions button{flex:1 1 auto}
+}
 </style></head>
 <body>
 <div class="wrap">
-  <div class="band"><h1>🤖 MCP Agent</h1><div class="sub">AI 客户端经 MCP 协议读取 / 控制面板（Bearer 令牌认证）</div></div>
+  <div class="band"><h1 data-i18n="brand">🤖 MCP Agent</h1><div class="sub" data-i18n="heroSub">AI 客户端经 MCP 协议读取 / 控制面板（Bearer 令牌认证）</div></div>
 
   <div class="card">
-    <div class="t">连接地址（HTTP POST，JSON-RPC 2.0）</div>
-    <div class="tok"><code id="endpoint">/p/mcp-agent/mcp</code><button class="ghost" onclick="copyText(document.getElementById('endpoint').textContent,'连接地址')">复制</button></div>
-    <div class="t" style="margin-top:14px">访问令牌</div>
-    <div class="tok"><code id="token" hidden>__TOKEN__</code><code id="token-masked">••••••••••••••••（默认隐藏）</code><button class="ghost" id="token-btn" onclick="toggleToken()">显示</button><button class="ghost" onclick="copyText(tokenValue(),'访问令牌')">复制</button></div>
-    <div class="hint">令牌默认不渲染在页面上：本页只服务回环对端，点「显示」才展开，避免截图/投屏时被旁读。令牌保存在插件目录的 <code>token</code> 文件（0600），插件日志里不再打印令牌值，只显示文件路径。如需轮换，删除该文件后重启插件。</div>
-    <div class="hint">面板管理员密码不以明文落盘：config.yaml 里只保存 <code>admin_password_enc</code>（AES-256-GCM 密文，密钥由 <code>$PANEL_HOME/etc/.env</code> 的 JWT_SECRET 派生），旧版本留下的明文会在保存或启动时自动迁移。</div>
+    <div class="t" data-i18n="endpointTitle">连接地址（HTTP POST，JSON-RPC 2.0）</div>
+    <div class="tok"><code id="endpoint">/p/mcp-agent/mcp</code><button class="ghost" type="button" onclick="copyText(document.getElementById('endpoint').textContent,'endpointName')" data-i18n="copy">复制</button></div>
+    <div class="t" style="margin-top:14px" data-i18n="tokenTitle">访问令牌</div>
+    <div class="tok"><code id="token" hidden>__TOKEN__</code><span class="tok-mask" id="token-masked" onclick="toggleToken()" title="点击显示令牌" data-i18n-title="clickToShow" data-i18n="tokenMasked">••••••••••••••••（默认隐藏）</span><button class="ghost" id="token-btn" type="button" onclick="toggleToken()">显示</button><button class="ghost" type="button" onclick="copyText(tokenValue(),'tokenName')" data-i18n="copy">复制</button></div>
+    <div class="hint"><span data-i18n="tokenHintA">令牌默认不渲染在页面上：本页只服务回环对端，点「显示」才展开，避免截图/投屏时被旁读。令牌保存在插件目录的</span> <code>token</code> <span data-i18n="tokenHintB">文件（0600），插件日志里不再打印令牌值，只显示文件路径。如需轮换，删除该文件后重启插件。</span></div>
+    <div class="hint"><span data-i18n="pwdHintA">面板管理员密码不以明文落盘：config.yaml 里只保存</span> <code>admin_password_enc</code> <span data-i18n="pwdHintB">（AES-256-GCM 密文，密钥由</span> <code>$PANEL_HOME/etc/.env</code> <span data-i18n="pwdHintC">的 JWT_SECRET 派生），旧版本留下的明文会在保存或启动时自动迁移。</span></div>
   </div>
 
   <div class="card">
-    <div class="t">客户端配置示例（可直接粘贴到 mcpServers 配置里）</div>
+    <div class="t" data-i18n="exampleTitle">客户端配置示例（可直接粘贴到 mcpServers 配置里）</div>
     <pre id="example"></pre>
-    <button class="ghost" onclick="copyText(document.getElementById('example').textContent,'配置示例')">复制配置示例</button>
-    <div class="hint">把 <code>url</code> 换成实际地址（经由面板访问即可）；HTTPS 网关开启后请使用 <code>https://</code>。</div>
+    <button class="ghost" type="button" onclick="copyText(document.getElementById('example').textContent,'exampleName')" data-i18n="copyExample">复制配置示例</button>
+    <div class="hint"><span data-i18n="exampleHintA">把</span> <code>url</code> <span data-i18n="exampleHintB">换成实际地址（经由面板访问即可）；HTTPS 网关开启后请使用</span> <code>https://</code><span data-i18n="exampleHintC">。</span></div>
   </div>
 
   <div class="card" id="switches">
-    <div class="t">工具开关（保存后重启插件生效）</div>
+    <div class="t" data-i18n="switchesTitle">工具开关（保存后重启插件生效）</div>
     <div class="tog">
-      <div>只读工具<span class="state" id="s-read"></span><div class="d">get_status / list_plugins / get_logs / get_metrics</div></div>
-      <div class="sw"><input type="checkbox" id="enable_read"></div>
+      <div><span data-i18n="readLabel">只读工具</span><span class="state" id="s-read"></span><div class="d">get_status / list_plugins / get_logs / get_metrics</div></div>
+      <label class="sw"><input type="checkbox" id="enable_read" aria-label="只读工具" data-i18n-aria="readLabel"></label>
     </div>
     <div class="tog">
-      <div>写操作<span class="state" id="s-write"></span><div class="d">plugin_action：启动/停止/重启/保持插件存活</div></div>
-      <div class="sw"><input type="checkbox" id="enable_write"></div>
+      <div><span data-i18n="writeLabel">写操作</span><span class="state" id="s-write"></span><div class="d" data-i18n="writeDesc">plugin_action：启动/停止/重启/保持插件存活</div></div>
+      <label class="sw"><input type="checkbox" id="enable_write" aria-label="写操作" data-i18n-aria="writeLabel"></label>
     </div>
     <div class="tog" style="border-bottom:none">
-      <div>命令执行<span class="state" id="s-shell"></span><div class="d">run_command：AI 可直接在服务器上执行 shell 命令（默认关闭）</div></div>
-      <div class="sw"><input type="checkbox" id="allow_shell"></div>
+      <div><span data-i18n="shellLabel">命令执行</span><span class="state" id="s-shell"></span><div class="d" data-i18n="shellDesc">run_command：AI 可直接在服务器上执行 shell 命令（默认关闭）</div></div>
+      <label class="sw"><input type="checkbox" id="allow_shell" aria-label="命令执行" data-i18n-aria="shellLabel"></label>
     </div>
     <div class="danger card" id="shell-warn" style="margin:12px 0 0;display:none">
-      <div class="t">⚠️ 高危开关已开启</div>
-      <div class="hint">run_command 允许任何持有令牌的客户端以插件进程权限执行任意命令（30 秒超时、输出截断 1MB）。仅在你明确需要远程排障时打开。</div>
+      <div class="t" data-i18n="shellWarnTitle">⚠️ 高危开关已开启</div>
+      <div class="hint" data-i18n="shellWarnDesc">run_command 允许任何持有令牌的客户端以插件进程权限执行任意命令（30 秒超时、输出截断 1MB）。仅在你明确需要远程排障时打开。</div>
     </div>
-    <button onclick="save()" id="save-btn">保存并重启</button>
-    <button onclick="load()" id="reload-btn" style="background:#fff;color:var(--accent);border:1px solid var(--accent)">放弃修改 / 重新读取</button>
+    <div class="actions" style="margin-top:var(--space-3)">
+      <button onclick="save()" id="save-btn" type="button" style="margin-top:0" data-i18n="saveRestart">保存并重启</button>
+      <button onclick="load(true)" id="reload-btn" class="ghost" type="button" data-i18n="reload">放弃修改 / 重新读取</button>
+    </div>
     <div id="dirty"></div>
     <div id="msg" role="status" aria-live="polite"></div>
+    <div class="hint" data-i18n="saveHint">快捷键 Ctrl/Cmd+S 可保存并重启</div>
   </div>
 </div>
 <script>
+const t = (key, vars) => MPI18N.t(key, vars);
 // 令牌只从文本节点读取：脚本里没有任何硬编码的令牌，
 // 因此令牌内容（哪怕是手工填写的怪字符）无法影响脚本解析。
 function tokenValue(){ return document.getElementById('token').textContent.trim(); }
 // 令牌默认 hidden（后端注入的事实不变，只是默认不渲染）：页面被截图/投屏/旁看时不会顺手把
 // Bearer 令牌交代出去，需要的人点一下「显示」。复制与示例都从同一个节点取值，不会取到占位符。
 function tokenShown(){ return !document.getElementById('token').hidden; }
+function renderTokenBtn(){
+  document.getElementById('token-btn').textContent = t(tokenShown() ? 'hide' : 'show');
+}
 function toggleToken(){
   const show = !tokenShown();
   document.getElementById('token').hidden = !show;
   document.getElementById('token-masked').hidden = show;
-  document.getElementById('token-btn').textContent = show ? '隐藏' : '显示';
+  renderTokenBtn();
   renderExample(); // 示例里的 Authorization 跟着一起展开/收起
 }
 const H = () => ({ 'Authorization': 'Bearer ' + tokenValue() });
-let dirty = false;
+let dirty = false, saving = false, loading = false;
 // 保存时要把未在本页编辑的字段原样带回：后端按整份配置覆盖写盘，
 // 只提交开关会把 panel_addr/admin_user 清空，写操作随即失效。
 let loadedConfig = {};
 
-function msg(t, ok){ const el = document.getElementById('msg'); el.textContent = t; el.className = ok ? 'ok' : 'err'; }
-function setDirty(v){ dirty = v; document.getElementById('dirty').textContent = v ? '● 有未保存的更改' : ''; }
+function msg(text, ok){
+  const el = document.getElementById('msg');
+  el.textContent = text; el.className = ok ? 'ok' : 'err';
+  if (window.MPUI) MPUI.toast(text, ok ? 'ok' : 'err');
+}
+function setDirty(v){ dirty = v; document.getElementById('dirty').textContent = v ? t('unsaved') : ''; }
 
-// copyText 优先用 Clipboard API；面板可能以 http 访问，此时回退到临时 textarea
-async function copyText(text, what){
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select();
-      document.execCommand('copy'); document.body.removeChild(ta);
-    }
-    msg('✓ 已复制' + what, true);
-  } catch (e) { msg('复制失败，请手动选中文本复制：' + e.message, false); }
+// 保存 / 读取期间统一锁定按钮并展示处理中状态，避免重复提交或把默认空配置提前写盘
+function updateBtns(){
+  const sb = document.getElementById('save-btn');
+  const rb = document.getElementById('reload-btn');
+  sb.disabled = saving || loading;
+  rb.disabled = saving || loading;
+  sb.textContent = t(saving ? 'saving' : 'saveRestart');
+  rb.textContent = t(loading ? 'reloading' : 'reload');
+}
+
+// 复用共享脚本的复制实现（自动兼容 http 非安全上下文的回退方案）
+async function copyText(text, whatKey){
+  const ok = await MPUI.copyText(text);
+  msg(ok ? t('copyOk', { what: t(whatKey) }) : t('copyFail'), ok);
 }
 
 function syncToggles(c){
@@ -131,7 +273,7 @@ function renderState(){
   for (const [id, el] of [['enable_read','s-read'], ['enable_write','s-write'], ['allow_shell','s-shell']]) {
     const on = document.getElementById(id).checked;
     const s = document.getElementById(el);
-    s.textContent = on ? '已开启' : '已关闭';
+    s.textContent = on ? t('onState') : t('offState');
     s.className = 'state ' + (on ? 'on' : 'off');
   }
   document.getElementById('shell-warn').style.display = document.getElementById('allow_shell').checked ? '' : 'none';
@@ -141,7 +283,7 @@ function renderExample(){
   const url = location.origin + '/p/mcp-agent/mcp';
   document.getElementById('endpoint').textContent = url;
   // 令牌未展开时示例里也不出现明文：否则「默认隐藏」形同虚设
-  const authValue = tokenShown() ? tokenValue() : '<点上方「显示」后自动填入>';
+  const authValue = tokenShown() ? tokenValue() : t('tokenPlaceholder');
   // 用 textContent 写入：令牌/地址不会被当作 HTML 解析
   document.getElementById('example').textContent = JSON.stringify({
     mcpServers: {
@@ -154,24 +296,32 @@ function renderExample(){
   }, null, 2);
 }
 
-async function load(){
+async function load(manual){
+  if (loading) return null;
+  loading = true; updateBtns();
   renderExample();
   try {
     const r = await fetch('api/config', { headers: H() });
-    const c = await r.json();
+    const c = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(c.error || ('HTTP ' + r.status));
     syncToggles(c);
     loadedConfig = c;
     setDirty(false);
+    if (manual) msg(t('reloadedSummary', { read: onOff('enable_read'), write: onOff('enable_write'), shell: onOff('allow_shell') }), true);
     return c;
-  } catch (e) { msg('加载配置失败：' + e.message + '（令牌不匹配时请重启插件查看新令牌）', false); return null; }
+  } catch (e) {
+    msg(t('loadFail', { msg: e.message }), false);
+    return null;
+  } finally {
+    loading = false; updateBtns();
+  }
 }
 
 for (const id of ['enable_read', 'enable_write', 'allow_shell']) {
   document.getElementById(id).addEventListener('change', ev => {
     // 打开命令执行必须二次确认，误触一下就等于把 root 权限交给 AI 客户端
     if (id === 'allow_shell' && ev.target.checked) {
-      if (!confirm('开启 run_command 后，任何持有令牌的客户端都能在服务器上执行任意命令。\n\n确认开启？')) {
+      if (!confirm(t('confirmShell'))) {
         ev.target.checked = false;
         renderState();
         return;
@@ -183,6 +333,7 @@ for (const id of ['enable_read', 'enable_write', 'allow_shell']) {
 }
 
 async function save(){
+  if (saving || loading) return;
   // 先读回当前配置，保留本页没有编辑的字段（panel_addr/admin_user/admin_password）
   const cur = loadedConfig || {};
   const body = {
@@ -193,8 +344,7 @@ async function save(){
     enable_write: document.getElementById('enable_write').checked,
     allow_shell: document.getElementById('allow_shell').checked,
   };
-  const btn = document.getElementById('save-btn');
-  btn.disabled = true; const old = btn.textContent; btn.textContent = '保存中…';
+  saving = true; updateBtns();
   try {
     const r = await fetch('api/config', {
       method: 'POST',
@@ -204,29 +354,41 @@ async function save(){
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
     setDirty(false);
-    msg('✓ 开关已保存，正在重启插件…', true);
+    msg(t('savedRestarting'), true);
 
     try {
       const rr = await fetch('/api/plugins/mcp-agent/restart', { method: 'POST' });
       if (!rr.ok) throw new Error('HTTP ' + rr.status);
     } catch (e) {
-      msg('✓ 开关已保存，但自动重启失败：' + e.message + '（请到插件详情手动重启）', false);
+      msg(t('restartFailed', { msg: e.message }), false);
       return;
     }
     // 重启后回读一次，确认开关真的生效，而不是只相信「保存成功」
     await new Promise(r => setTimeout(r, 1200));
-    const back = await load();
+    const back = await load(false);
     if (back) {
-      msg('✓ 已重启并生效：只读 ' + onOff('enable_read') + '，写操作 ' + onOff('enable_write') + '，命令执行 ' + onOff('allow_shell'), true);
+      msg(t('appliedSummary', { read: onOff('enable_read'), write: onOff('enable_write'), shell: onOff('allow_shell') }), true);
     }
   } catch (e) {
-    msg('✗ 保存失败：' + e.message, false);
+    msg(t('saveFailed', { msg: e.message }), false);
   } finally {
-    btn.disabled = false; btn.textContent = old;
+    saving = false; updateBtns();
   }
 }
-function onOff(id){ return document.getElementById(id).checked ? '已开启' : '已关闭'; }
+function onOff(id){ return document.getElementById(id).checked ? t('onState') : t('offState'); }
 
-load();
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    save();
+  }
+});
+document.addEventListener('mpi18n:change', () => {
+  renderTokenBtn(); renderState(); renderExample(); setDirty(dirty); updateBtns();
+});
+
+renderTokenBtn();
+updateBtns();
+load(false);
 </script>
 </body></html>

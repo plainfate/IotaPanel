@@ -143,12 +143,50 @@ func (s *Server) securityPolicy() (failLimit, lockMinutes int) {
 }
 
 // clientIP 提取客户端 IP（去掉端口）。
-func clientIP(r *http.Request) string {
+//
+// 仅在受信反代模式（PANEL_TRUST_PROXY=1）下采信代理头，否则一律以 TCP 对端为准：
+// 直连部署时任何客户端都能伪造 X-Forwarded-For / X-Real-IP，采信它等于让攻击者
+// 随意挑选「来源 IP」绕过登录失败锁定（每个假 IP 一个桶）。
+//
+// 取值优先级：X-Forwarded-For 最右侧合法地址 > X-Real-IP > RemoteAddr。
+// 取最右侧是防伪造的关键：客户端可以自带任意前缀，但受信反代追加的那一跳在末尾；
+// 优先用它而不是 X-Real-IP，是因为有的反代只配置了 XFF、不会覆盖客户端自带的 X-Real-IP。
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg != nil && s.cfg.TrustProxy {
+		var hops []string
+		for _, v := range r.Header.Values("X-Forwarded-For") {
+			hops = append(hops, strings.Split(v, ",")...)
+		}
+		for i := len(hops) - 1; i >= 0; i-- {
+			if ip := normalizeIP(hops[i]); ip != "" {
+				return ip
+			}
+		}
+		if ip := normalizeIP(r.Header.Get("X-Real-IP")); ip != "" {
+			return ip
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// normalizeIP 把「可能带端口、可能带方括号」的地址归一化成 IP 字符串；非法则返回空。
+func normalizeIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.Trim(raw, "[]")
+	if ip := net.ParseIP(raw); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 // truncate 截断过长的 User-Agent 等字段。
@@ -248,8 +286,10 @@ func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	// 改密后强制下线除当前会话外的所有会话（主流面板通行策略）
-	revoked, _ := s.db.RevokeOtherSessions(u.Username, sess.JTI)
+	// 改密后强制下线除当前会话外的所有会话（主流面板通行策略）。
+	// 这里必须连 API 会话一起吊销：mcp-agent 之类持有的 API 会话若在改密后仍有效，
+	// 等于「口令轮换」对已泄露的凭据毫无作用。
+	revoked, _ := s.db.RevokeOtherSessionsIncludingAPI(u.Username, sess.JTI)
 	s.log.Info("password changed, other sessions revoked", "username", u.Username, "revoked", revoked)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_sessions": revoked})
 }
@@ -272,6 +312,7 @@ func (s *Server) handleSessionsList(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt string `json:"expires_at"`
 		Current   bool   `json:"current"`
 		Revoked   bool   `json:"revoked"`
+		API       bool   `json:"api"`
 	}
 	out := []view{}
 	for _, s2 := range list {
@@ -279,6 +320,7 @@ func (s *Server) handleSessionsList(w http.ResponseWriter, r *http.Request) {
 			JTI: s2.JTI, IP: s2.IP, UserAgent: s2.UserAgent,
 			CreatedAt: s2.CreatedAt, ExpiresAt: s2.ExpiresAt,
 			Current: s2.JTI == sess.JTI, Revoked: s2.Revoked,
+			API: s2.API,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
@@ -309,7 +351,9 @@ func (s *Server) handleSessionRevoke(w http.ResponseWriter, r *http.Request) {
 // handleSessionsRevokeAll 下线除当前会话外的所有会话。
 func (s *Server) handleSessionsRevokeAll(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r)
-	n, err := s.db.RevokeOtherSessions(sess.Username, sess.JTI)
+	// 「下线其他全部会话」对用户而言就是全部，API 会话不应成为例外（否则攻击者
+	// 只要用 api:true 登录一次，就能在管理员点「全部下线」后继续访问）。
+	n, err := s.db.RevokeOtherSessionsIncludingAPI(sess.Username, sess.JTI)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

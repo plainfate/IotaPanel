@@ -9,11 +9,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IotaPanel</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
 <link rel="stylesheet" href="/css/app.css">
+<script src="/js/panel-theme.js"></script>
 </head>
 <body>
 <div class="auth-wrap">
   <div class="auth-card">
+    <noscript><div class="noscript-note" data-i18n="lgNoScript">请启用 JavaScript 后刷新页面完成登录。/ Please enable JavaScript to sign in.</div></noscript>
     <!-- 语言切换 -->
     <div style="display:flex;justify-content:flex-end;margin-bottom:4px">
       <select id="lang-select" style="background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:4px 8px;font-size:12px;color:var(--muted);outline:none"></select>
@@ -21,14 +24,14 @@
     <div class="brand-big"><span>☁️</span> IotaPanel</div>
     <div class="auth-sub" data-i18n="abSub"></div>
 
-    <form id="login-form" autocomplete="off">
+    <form id="login-form" method="post">
       <div class="field">
         <label for="username" data-i18n="lgUsername"></label>
-        <input class="input" id="username" name="username" required autofocus>
+        <input class="input" id="username" name="username" autocomplete="username" required autofocus>
       </div>
       <div class="field">
         <label for="password" data-i18n="lgPassword"></label>
-        <input class="input" type="password" id="password" name="password" required>
+        <input class="input" type="password" id="password" name="password" autocomplete="current-password" required>
       </div>
       <label style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);margin-bottom:14px;cursor:pointer">
         <input type="checkbox" id="remember" style="accent-color:var(--accent);width:15px;height:15px">
@@ -54,6 +57,21 @@
   sel.addEventListener('change', () => setLang(sel.value));
 })();
 
+// 登录成功后的安全回跳：只接受单个 / 开头的同源相对路径，
+// 拒绝 //host、/\\host、反斜杠、控制字符及其百分号编码，防止开放重定向。
+function safeNextTarget() {
+  let n = '';
+  try { n = new URLSearchParams(location.search).get('next') || ''; } catch { return '/'; }
+  if (!n.startsWith('/') || n.startsWith('//')) return '/';
+  if (/[\\]/.test(n) || /[\u0000-\u001f\u007f]/.test(n)) return '/';
+  if (/%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)/i.test(n)) return '/';
+  try {
+    const u = new URL(n, location.origin);
+    if (u.origin !== location.origin) return '/';
+    return u.pathname + u.search + u.hash;
+  } catch { return '/'; }
+}
+
 // 提交登录表单
 document.getElementById('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -74,7 +92,7 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || t('lgBtn'));
-    location.href = '/'; // 登录成功进入主界面
+    location.href = safeNextTarget(); // 登录成功进入目标页（默认主界面）
   } catch (err) {
     errEl.textContent = err.message;
     btn.disabled = false;

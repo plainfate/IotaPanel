@@ -19,7 +19,7 @@
 7. [常见问题 FAQ](#7-常见问题-faq)
 8. [关于 AI 辅助开发（重要声明）](#8-关于-ai-辅助开发重要声明)
 
-> 文档对应版本：**v0.3.15**。若你手上的代码与文中描述不符，以 `CHANGELOG.md` 与代码为准（本文件也会随之更新）。
+> 文档对应版本：**v0.5.1**。若你手上的代码与文中描述不符，以 `CHANGELOG.md` 与代码为准（本文件也会随之更新）。
 
 ---
 
@@ -33,12 +33,12 @@
 | git / curl | 任意 | 版本管理与下载依赖 |
 | Python 3 | 可选 | 只在写「Shell/Python 插件」时需要 |
 
-三平台差异（0.3.15 实测）：
+三平台差异（以 0.5.1 为准）：
 
 | 能力 | Linux | macOS | Windows |
 |---|---|---|---|
 | 核心（认证 / 网关 / 插件调度） | ✅ | ✅ | ✅ |
-| 六个官方插件可编译 | ✅ | ✅ | ✅（`terminal` 编得出来但**跑不起来**：Windows 没有 PTY） |
+| 十个官方插件可编译 | ✅ | ✅ | ✅（`terminal` 编得出来但**跑不起来**：Windows 没有 PTY） |
 | `panel start/stop/status/log` CLI | ✅ | ✅ | ❌ 依赖 `pgrep`/`nohup`/`systemctl`/`/proc`，Windows 请直接运行 `bin\panel.exe` |
 | `./build.sh` / `./package.sh` | ✅ | ✅ | ✅（Git Bash） |
 
@@ -86,7 +86,7 @@ grep PANEL_SETUP_TOKEN /tmp/mp-dev/etc/.env
 # 4. 跑测试（另开终端）
 go test ./...                                    # 单元/集成测试，约 30 秒
 go test -tags e2e -count=1 ./internal/e2e/       # 真起进程的端到端测试，约 30 秒
-./scripts/e2e-plugins.sh                         # 六插件冒烟脚本（Linux/macOS/Git Bash）
+./scripts/e2e-plugins.sh                         # 官方插件冒烟脚本（Linux/macOS/Git Bash）
 ```
 
 **关键点**：`PANEL_HOME` 是面板的"家"——所有数据（数据库、插件、日志、配置）都在这个目录下，删掉它等于重置面板。开发时用 `/tmp/xxx` 最省心。
@@ -139,8 +139,13 @@ IotaPanel/
 │   ├── e2e/                  # 端到端测试（//go:build e2e，默认不参与 go test ./...）
 │   └── embed/                # 内嵌资源：
 │       ├── web/              #   前端（纯 HTML/CSS/JS，编译期内嵌）
+│       │   ├── css/panel-theme.css  #   核心与全部官方插件共用的主题 token
+│       │   ├── js/panel-theme.js    #   主题同步脚本（localStorage + storage/postMessage）
+│       │   ├── js/panel-plugin-i18n.js  # 官方插件页共享中英文切换（window.PLUGIN_I18N / MPI18N）
+│       │   ├── js/panel-plugin-ui.js    # 官方插件页共享点击复制与 toast（MPUI）
 │       └── plugins/          #   官方插件包（build.sh 生成；.keep 被跟踪以保证干净 clone 可编译）
-├── plugins/                  # 官方插件源码（file-manager / resource-monitor / hello / terminal / https-front / mcp-agent）
+├── promo.html                # 黑白简约风格的独立介绍页
+├── plugins/                  # 官方插件源码（10 个：含 cron/firewall/database/docker 等）
 ├── scripts/                  # 辅助脚本（e2e-plugins.sh / e2e-plugins.ps1 冒烟测试）
 ├── build.sh                  # 构建脚本（插件编译内嵌 + 核心编译；Windows 目标自动补 .exe）
 ├── package.sh                # 多平台打包脚本（4 平台 dist/*.tar.gz + .sha256，含行尾自检）
@@ -163,7 +168,7 @@ IotaPanel/
 
 `main()` 做的事按顺序：
 
-1. **解析命令行**：`panel version/start/stop/restart/status/log/uninstall/help` 走 `runCLI`；`panel serve`（或没有参数）才真正启动服务。**未知参数会报错退出**（不要当成服务启动）。
+1. **解析命令行**：`panel version/start/stop/restart/status/log/reset-password/uninstall/help` 走 `runCLI`；`panel serve`（或没有参数）才真正启动服务。**未知参数会报错退出**（不要当成服务启动）。
 2. **设置内存上限**：`GOMEMLIMIT=48MB`（可用环境变量覆盖），防止突发请求撑大常驻内存。
 3. **加载配置** `config.Load()`：确定 `PANEL_HOME` → 读 `.env` → 组装配置（监听地址、JWT 密钥、空闲超时、端口池）。
 4. **写运行标记** `/tmp/iotapanel-home`（0600），供非 systemd 下 `panel start` 恢复安装目录（Windows 上跳过，避免在盘符根目录留垃圾）。
@@ -178,6 +183,8 @@ IotaPanel/
     （只停非保活插件）→ 显式 `database.Close()` 落盘 → `os.Exit(0)`。
     注意 `os.Exit` 不执行 `defer`，所以落盘必须显式调用，否则「改完设置立刻重启」会丢设置。
 
+`panel reset-password` 是忘记管理员密码时的 CLI 救援入口：先停服 → 生成强随机新密码 → 写库并吊销全部会话（含 API 会话）→ 恢复服务原状态 → 在终端打印新密码；面板本来未运行时**不会**顺手启动服务。
+
 ### 4.2 配置 `internal/config/config.go`
 
 配置来源：**环境变量 > `.env` 文件**（`<home>/etc/.env`，环境变量优先）。`.env` 只解析进内存映射，
@@ -191,7 +198,7 @@ IotaPanel/
 | `PANEL_SETUP_TOKEN` | 未初始化时自动生成 | 一次性初始化令牌；初始化完成后被清空，且写入 `PANEL_SETUP_DONE=1` 防止从其它来源「复活」 |
 | `IDLE_TIMEOUT` | `5m` | 插件空闲退出时间（Go duration 格式，如 `5m`/`90s`） |
 | `PORT_START` / `PORT_END` | `19000` / `19999` | 插件端口池，`START > END` 会直接报错 |
-| `PANEL_TRUST_PROXY` | 关 | 面板部署在**受信反代**之后才设 `1`：信任 `X-Forwarded-*` 头（CSRF 校验、cookie Secure、网关协议透传）。直连模式忽略这些头，防伪造 |
+| `PANEL_TRUST_PROXY` | 关 | 面板部署在**受信反代**之后才设 `1`：信任 `X-Forwarded-*` 头（CSRF 校验、cookie Secure、网关协议透传、真实客户端 IP 识别）。直连模式忽略这些头，防伪造 |
 
 > ⚠️ 公网部署必须前置 HTTPS（内置 https-front 插件或 Nginx/Caddy），并设 `PANEL_TRUST_PROXY=1`。
 
@@ -213,6 +220,8 @@ IotaPanel/
   3. 按令牌指纹查数据库会话 → 必须存在且未被吊销（支持强制下线/踢人）。
 - **单账号单会话**：新登录立即吊销该账号其他会话。
 - **登录保护**：失败锁定（默认 5 次 / 15 分钟，`/api/security` 可调）、登录页可选「记住我」（30 天）。
+- **客户端 IP（`s.clientIP`，`internal/api/account.go`）**：仅 `PANEL_TRUST_PROXY=1` 时采信 `X-Forwarded-For` **最右侧**合法地址（受信反代追加的那一跳），其次 `X-Real-IP`，其余情况一律用 TCP 对端。登录失败锁定、初始化令牌校验、会话记录的 IP 与访问日志共用该函数；直连部署若采信代理头，攻击者可伪造任意 IP 绕过锁定计数。
+- **API 会话吊销**：登录互踢用 `RevokeOtherSessions`（刻意放过 `api: true` 的 MCP Agent 会话）；改密与「下线其他全部会话」必须用 `RevokeOtherSessionsIncludingAPI`，连 API 会话一起吊销，否则口令轮换/强制下线后旧凭据仍有效。`GET /api/account/sessions` 的 `api` 字段标注这类会话。
 
 ### 4.5 插件管理器 `internal/plugins/manager.go` —— 最核心的模块
 
@@ -237,7 +246,15 @@ IotaPanel/
 | 保活 | `ApplyKeepalive` / `Load()` | 保活插件跳过空闲计时；核心 SIGTERM 时不杀；重启后 `Load()` 扫描 `port-map.json`，端口仍被占用则**认领复用同 PID**，不重启进程 |
 | 停止 | `Stop()` | 删除运行时条目 → `killProc`：SIGTERM 优雅退出，等 3 秒再 SIGKILL；**发信号前校验进程启动节拍**（防 PID 被系统复用后误杀无辜进程） |
 | 崩溃清理 | `Start()` 内的 goroutine | 进程退出（`cmd.Wait` 返回）立即从运行表删除条目 → 下次请求自动重新拉起 |
+| 端口预留 | `Start()` | 冷启动时先预留端口再拉起进程，避免并发启动撞到同一端口 |
+| 在途请求保护 | 空闲计时 | WebSocket / SSE / 长任务等活跃请求不会被空闲退出误杀；`SetIdle` 能重设或关闭既有计时器 |
+| 保活进程死亡检测 | `Load()` / 运行表 | 认领的保活插件进程死亡后会被检测并清理，下次访问重新拉起 |
 | 日志 | `Start()` | 插件输出写入 `<home>/logs/plugins/<name>.log`，超 20MB 启动时轮转保留 `.1` |
+
+**防火墙回滚快照持久化**（`plugins/firewall`）：「预演 → 应用 → 30 秒不确认就自动回滚」的未确认变更快照会落盘保存，
+插件在确认窗口内重启或崩溃后仍可自动回滚，不会把未确认的风险规则留在系统上。
+
+| `firewall` | Go | 四套后端（ufw/nft/iptables/firewalld）同一抽象；只用独立表/链、从不碰别人的规则；「预演 → 应用 → 30 秒不确认就自动回滚」（快照持久化，插件重启/崩溃后仍可回滚）；删放行 SSH 的规则要显式确认 |
 
 ### 4.6 网关 `internal/gateway/proxy.go`
 
@@ -256,7 +273,7 @@ IotaPanel/
 **中间件栈**（外层→内层）：
 
 ```text
-logRequests（访问日志） → securityHeaders（安全响应头） → csrfCheck（Origin/Sec-Fetch-Site 校验） → 路由（auth 认证）
+limitAPIBody（/api/* 请求体 ≤ 64 KiB） → logRequests（访问日志） → securityHeaders（安全响应头） → csrfCheck（Origin/Sec-Fetch-Site 校验） → 路由（auth 认证）
 ```
 
 | 中间件 | 作用 |
@@ -265,6 +282,7 @@ logRequests（访问日志） → securityHeaders（安全响应头） → csrfC
 | `securityHeaders` | `X-Frame-Options: SAMEORIGIN`、`X-Content-Type-Options: nosniff`、HTTPS 下 HSTS；HTML 页面加 `Cache-Control: no-store` |
 | `csrfCheck` | POST/PUT/DELETE 校验 `Origin`：存在则必须同源；缺失时用 `Sec-Fetch-Site` 兜底（跨站直接 403）；两者都没有的非浏览器客户端放行 |
 | `auth` | 校验登录会话（见 4.4），写入会话到请求 context；`loggedIn()` 与它共用同一份 `parseSession`，避免两处逻辑漂移 |
+| `limitAPIBody` | `/api/*` 请求体上限 **64 KiB**（超限 413，含分块传输）。登录等接口在认证前就解码 JSON，不限流会被匿名大包打爆 48MB 堆上限；`/p/*` 插件网关不受此限，文件上传由插件自行限制 |
 
 **路由速查**（完整列表见 `server.go Handler()`）：
 
@@ -275,7 +293,8 @@ logRequests（访问日志） → securityHeaders（安全响应头） → csrfC
 | GET/POST | `/api/setup/state` `/api/setup/verify` `/api/setup/progress` `/api/setup/start` `/api/setup/status` | 初始化向导。`state`/`verify`/`progress` 公开：`progress` 只回 `complete`/`failed` 两个布尔值（不泄露插件名），用于建号后通行证失效时判断「可以跳登录页了」；`start`/`status` 需「向导通行证 cookie」，其中 `status` 的 `current` 字段含插件名，故不对匿名开放 |
 | POST | `/api/system/ack-insecure` | 明文 + 全网卡监听时的「风险已知晓」确认（只写一个标记，登录前可调用） |
 | GET/POST/DELETE | `/api/plugins` `/api/plugins/{name}/start\|stop\|restart\|keepalive\|log` | 插件管理 |
-| POST | `/api/store/{name}/install` `/api/store/install-url` | 安装官方 / URL 插件 |
+| GET | `/api/store` | 官方插件中心目录；每项含 `installed_version` 与 `update_available`（内嵌包版本高于已安装版本时为 true） |
+| POST | `/api/store/{name}/install` `/api/store/install-url` | 官方插件中心一键安装/更新（保留保活设置与安装时间，运行中先停后启）/ URL 安装 |
 | GET/PUT | `/api/settings` `/api/security` | 设置 / 登录安全策略 |
 | GET/POST | `/api/account` `/api/account/password` `/api/account/username` `/api/account/sessions*` | 账户与会话 |
 | POST | `/api/system/restart` | 重启面板 |
@@ -291,9 +310,46 @@ logRequests（访问日志） → securityHeaders（安全响应头） → csrfC
 ### 4.8 前端 `internal/embed/web/`
 
 - **纯原生 HTML/CSS/JS，无构建步骤**——编译期内嵌进二进制，所以保持"单一自包含文件"。
-- 页面：`login.html`（登录）、`setup.html`（初始化向导，含令牌步骤）、`index.html`（主界面）。
+- 页面：`login.html`（登录）、`setup.html`（初始化向导，含令牌步骤）、`index.html`（主界面）；仓库根目录另有独立介绍页 `promo.html`（黑白简约风格）。
 - `js/app.js`：主逻辑（路由、侧边栏、插件页、设置页）；`js/i18n.js`：**简体中文 / English** 两种语言，
   所有可见文案都应带 `data-i18n`（或缺省走 `t()`），不要硬编码中文。
+- **主题约定（核心与全部官方插件页统一）**：
+  - 共享 token 文件：`css/panel-theme.css` 与 `js/panel-theme.js`，页面 `<head>` 里引用
+    `<link rel="stylesheet" href="/css/panel-theme.css">` 与 `<script src="/js/panel-theme.js"></script>`。
+  - 主题共 **5 套 × 浅/深 2 种外观模式**：`sage`（鼠尾草绿）、`ocean`（睡莲蓝）、`rose`（玫瑰园）、
+    `lilac`（丁香紫）、`mono`（黑白简约，纯灰度）；属性写在 `<html>` 上：`data-theme` 与 `data-mode=light|dark`。
+  - 颜色、字号、间距、圆角、按钮与卡片一律使用 token（`--bg/--panel/--border/--text/--muted/--accent/--ok/--warn/--danger`、
+    `--fs-*`、`--space-*`、`--radius*`），**不要在页面里写死配色或深色兜底值**。
+   - `js/panel-theme.js` 读取 `localStorage` 的 `mp-theme` / `mp-mode` 并监听 `storage` 事件与父页面
+     `mp-theme` `postMessage`，核心设置页切换后同源 iframe 内即时跟随；修改主题白名单时后端
+     `internal/api/handlers.go` 的 `themeNames` 也要同步。
+- **主题 token 细节（0.5.1 后续优化）**：`--radius-sm` / `--radius` / `--radius-lg` 适度加大到
+  `10px` / `14px` / `18px`，新增 `--shadow-sm` / `--shadow-lg` 用于卡片与商城卡片的悬停层次；
+  设置卡片与关于卡片增加边框过渡，页面留白略增。仍应只使用共享 token，不要写死圆角/阴影。
+- **官方插件页中英文双语（全部 10 个官方插件）**：
+  - 共享脚本 `internal/embed/web/js/panel-plugin-i18n.js`：每个插件页先在 `<head>` 定义
+    `window.PLUGIN_I18N = { 'zh-CN': {...}, 'en': {...} }`，再引入 `/js/panel-plugin-i18n.js`。
+  - 静态文案用 `data-i18n`（文本）、`data-i18n-ph`（placeholder）、`data-i18n-title`（title）、
+    `data-i18n-aria`（aria-label）；动态文案用 `MPI18N.t('key', { var: value })`，并监听
+    `document` 的 `mpi18n:change` 事件在语言切换后重绘。字典缺项回退 `zh-CN`。
+  - **语言同步**：语言取自面板设置页写入的 `localStorage('mp-lang')`（`zh-CN` / `en`）；
+    核心 `js/app.js` 在切换语言及打开插件 iframe 时通过同源
+    `postMessage({ type: 'mp-lang', lang })` 同步，插件脚本也监听 `storage` 事件以覆盖同源多标签页。
+    设置页的语言选项下提示「插件页会跟随这里的语言切换中英文」。
+  - **边界**：后端返回的动态文本（如 cron 的人话时间 `human`、部分错误/警告文案）仍可能保持中文，
+    双语字典只覆盖插件前端自己生成的文案；不要把后端返回串当成已翻译内容。
+  - **插件名与菜单名的英文**：manifest 支持 `title_en`、`description_en` 与每个菜单的
+    `menus[].title_en`；核心 `/api/plugins` 与 `/api/store` 会把英文字段带给前端，
+    侧边栏、插件中心、抽屉与初始化向导按当前界面语言选择显示（缺英文时回退中文）。
+- **官方插件页共享 UI 脚本**：`internal/embed/web/js/panel-plugin-ui.js` 提供
+  `MPUI.toast(msg, kind)` 与 `MPUI.copyText(value)`（Clipboard API + `execCommand` 兜底），
+  并统一处理 `[data-copy]`、`code`、`.cmd`、`pre` 的点击复制与中英文轻提示；
+  按钮/链接/表单控件默认保留自身行为（显式 `data-copy` 除外），用户正在拖选文本时不抢点击。
+  所有 10 个官方插件页都同时引入 `panel-plugin-i18n.js` 与 `panel-plugin-ui.js`。
+  交互基线：代码块/命令预览必须可点击复制，加载中/处理中禁用并给出反馈，失败可重试，
+  移动端支持触控与窄屏布局。
+- **响应式与无障碍**：核心与插件页需适配移动端窄屏；对话框要有关联的语义/键盘可达性，toast 使用 `aria-live`，
+  登录/初始化表单使用正确的 POST、`noscript` 提示、失败出口与 `autocomplete` 属性。
 - **安全约定**：所有进入 `innerHTML` 的动态文本必须过 `esc()` 转义（防止存储型 XSS——插件元信息是外部输入）。
 - **打开插件页的正确姿势**：先 `POST /api/plugins/{name}/start` 确保进程就绪，再设置 iframe 的 `src`；
   失败就把后端原因显示在遮罩层上，而不是让用户看一页 502 JSON。
@@ -471,6 +527,16 @@ const data = await fetch('/api/data');
 
 Go 插件里用 `//go:embed web` 内嵌前端再按路径读出即可（参考 `plugins/hello/main.go` 的 `handleIndex`）。
 
+**主题必须跟随面板（全部官方插件页均已遵守）**：iframe 读不到父页面的 CSS 变量，因此插件页直接引用核心提供的
+`/css/panel-theme.css` 与 `/js/panel-theme.js`（同源共享），使用其中的主题 token，而不是各自复制色板或写死颜色。
+这样 5 套主题 × 浅/深模式在核心与插件间始终一致，设置页切换后 iframe 即时同步。
+
+**官方插件页的双语与交互同样走共享脚本**：在 `<head>` 中定义 `window.PLUGIN_I18N` 字典后引入
+`/js/panel-plugin-i18n.js`，并用 `data-i18n*` / `MPI18N.t()` 标注文案；再引入 `/js/panel-plugin-ui.js`
+让 `[data-copy]`、`code`、`.cmd`、`pre` 支持点击复制与 `MPUI.toast` 提示。语言来自 `localStorage('mp-lang')`，
+父页面切换语言或打开 iframe 时以 `postMessage({ type: 'mp-lang', lang })` 同步，同源 `storage` 事件也会触发更新；
+后端返回的动态文案（如 cron 的人话时间、部分错误/警告）仍可能保持中文。
+
 ### 5.7 菜单、多页面
 
 `menus` 支持多个条目，每个菜单一个路径：
@@ -530,7 +596,9 @@ tar czf my-plugin.tar.gz my-plugin/     # my-plugin/manifest.yaml 必须存在
 1. **拷贝即安装**：把插件目录放进 `<PANEL_HOME>/plugins/<name>/`，重启面板时自动登记（启动日志里有 `自动登记插件（拷贝即安装）`）。
    目录若有 `manifest.yaml` 但校验不过，会被跳过并 WARN：`跳过无法识别的插件目录（缺少有效 manifest.yaml）`。
 2. **URL 安装**：面板「插件」页粘贴 `.tar.gz` 地址（可填 SHA256）；对应 API `POST /api/store/install-url`。
-3. **官方插件内嵌**：把源码放进仓库 `plugins/`，`./build.sh` 会编译 → gzip → 写入 `internal/embed/plugins/` 并编进核心。
+3. **官方插件中心（内嵌）**：把源码放进仓库 `plugins/`，`./build.sh` 会编译 → gzip → 写入 `internal/embed/plugins/` 并编进核心。
+   面板「插件」页通过 `GET /api/store` 列出内嵌插件目录（含 `installed_version`、`update_available`），
+   一键安装/更新走 `POST /api/store/{name}/install`；更新时保留保活设置与安装时间，运行中的插件先停后启。
    Windows 目标下 `build.sh` 会产出 `bin/<name>.exe` 并把内嵌 manifest 的 `command` 改写成 `.exe`。
 
 > 插件以面板同权限运行（通常是 root）。**只安装你信任的插件**。
@@ -554,6 +622,9 @@ tar czf my-plugin.tar.gz my-plugin/     # my-plugin/manifest.yaml 必须存在
 | **复制目录时符号链接没被复制** | 这是安全收紧（0.3.16 起）：递归复制不跟随链接、FIFO/socket/设备文件也会跳过，接口会返回 `skipped` 计数并在界面上提示 |
 | **https-front 自签证书被重签** | 仅当「没有 SAN / 24h 内到期 / 不可解析」时重签，重签前会把旧文件备份成 `cert.pem.bak-<时间戳>`；本机 IP 变化**不会**再触发重签 |
 | **mcp-agent 配置页看不到令牌、密码栏是空的** | 令牌默认折叠（点「显示」才展开）；管理员密码以 AES-GCM 加密存为 `admin_password_enc`，页面上永远不回显明文 |
+| **终端出现满屏 `WWWW...` 白字 / 滚动条消失** | `plugins/terminal/web/lib/xterm.css` 曾是 57 字节错误占位文件，0.5.1 已换成正确的 xterm 5.5.0 CSS，并补了可见滚动条样式 |
+| **终端默认落在 `plugins/terminal` 目录** | systemd 服务常无 `HOME`；`defaultHome()` 现按 `os.UserHomeDir()` → `user.Current().HomeDir` → `/root` 兜底解析当前用户家目录，root 为 `/root` |
+| **docker compose 探测拖过 6 秒冷启动窗口** | Python 版 `docker-compose` 的 `version` 约 3.8 秒；现先启动 HTTP 监听、再异步探测 compose 形态（探测完成前按 v2 处理），探测结果写插件日志 |
 
 ### 5.11 安全须知
 
@@ -565,6 +636,9 @@ tar czf my-plugin.tar.gz my-plugin/     # my-plugin/manifest.yaml 必须存在
 - **请求头是网关注入的**：`X-Panel-Plugin`、`X-Forwarded-Host`、`X-Forwarded-Proto` 由网关注入/覆盖，
   客户端自带的 `X-Forwarded-For` 会被剥离，插件拿到的来源是真实对端。反过来说：**只有经网关**才有这些头，
   如果有人绕过网关直连插件端口，这些头一律不可信。
+- **核心 API 请求体上限 64 KiB**（`limitAPIBody`）：新增 `/api/*` 接口不要假设能收大包；需要上传文件请放在插件侧 `/p/*` 路由。
+- **客户端 IP 与会话吊销**：需要来源 IP 时统一用 `s.clientIP(r)`，不要自己读 `X-Forwarded-For`；
+  改密与强制全量下线必须用 `RevokeOtherSessionsIncludingAPI`，别误用放过 API 会话的 `RevokeOtherSessions`。
 - 插件页面渲染用户可控内容（文件名、日志等）时必须转义，避免 XSS。
 - 分发插件包时提供 SHA256，安装方校验后使用。
 
@@ -660,9 +734,9 @@ curl -b <cookie> http://127.0.0.1:8787/api/hello
 
 | 目标 | 内嵌插件 | 产物 |
 |---|---|---|
-| linux-amd64 / linux-arm64 | 六个全含（含 `terminal`） | `dist/iotapanel-<v>-linux-<arch>.tar.gz` + `.sha256`，含 `install.sh` |
-| darwin-amd64 | 六个全含 | 同上（无 `install.sh`） |
-| windows-amd64 | 五个（**不含 `terminal`**：Windows 无 PTY） | 同上（无 `install.sh`） |
+| linux-amd64 / linux-arm64 | 10 个官方插件全含 | `dist/iotapanel-<v>-linux-<arch>.tar.gz` + `.sha256`，含 `install.sh` |
+| darwin-amd64 | 7 个（不含 firewall / database / docker） | 同上（无 `install.sh`） |
+| windows-amd64 | 6 个（不含 `terminal` / firewall / database / docker） | 同上（无 `install.sh`） |
 
 两个容易踩的点：
 
@@ -684,21 +758,26 @@ curl -b <cookie> http://127.0.0.1:8787/api/hello
 go test ./...                                  # 全量单元/集成测试
 go test -count=1 ./internal/api ./internal/db  # 指定包
 go test -tags e2e -count=1 -v ./internal/e2e/  # 端到端：真编译、真起进程、真走令牌
-./scripts/e2e-plugins.sh                       # 六插件冒烟（bash）
+./scripts/e2e-plugins.sh                       # 官方插件冒烟（bash）
 ```
 
-现有测试覆盖（0.3.15）：
+**可选的无头浏览器 UI 回归**：不在项目运行/构建依赖里，需要时可用 Playwright + Chromium headless shell
+在隔离的临时 `PANEL_HOME` 上做真实 UI 回归（初始化、登录、主题、语言、10 个官方插件页、终端、移动端）。
+开发机上已把浏览器放在 SSD `/mnt/usb/playwright-browsers`，通过 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录即可，
+不必把浏览器下载进仓库或写进 `package.json`。0.5.1 的一次回归为 52/52 通过。
+
+现有测试覆盖（0.5.1）：
 
 | 包 | 覆盖点 |
 |---|---|
 | `internal/auth` | 口令哈希新旧格式、令牌签发/校验/过期、JTI |
-| `internal/db` | 用户/插件/会话 CRUD、`.bak` 回退、`.tmp` 清理、会话修剪 |
-| `internal/api` | 初始化令牌流程、日志穿越、SSRF 校验、插件包解压防御、CSRF 同源、免登录白名单 |
+| `internal/db` | 用户/插件/会话 CRUD、`.bak` 回退、`.tmp` 清理、会话修剪、API 会话吊销 |
+| `internal/api` | 初始化令牌流程、日志穿越、SSRF 校验、插件包解压防御、CSRF 同源、免登录白名单、受信反代客户端 IP、64 KiB 请求体上限 |
 | `internal/gateway` | 路径改写、XFF 剥离、502 脱敏、flush 间隔、编码路径（用真子进程假插件） |
 | `internal/config` | 默认值、`.env` 优先、`PANEL_HOME` 二次定位、端口池校验、令牌幂等 |
 | `internal/plugins` | 端口探测、日志轮转、端口分配、进程身份校验、manifest 校验 |
 | `cmd/panel` | CLI 纯函数、`panel log -n`、帮助文本 |
-| `plugins/*` | terminal 的 Origin/环境变量、resource-monitor 的归一化、mcp-agent 的令牌/超时/回环、https-front 的证书与脱敏 |
+| `plugins/*` | terminal 的 Origin/环境变量（不依赖宿主机 `TERM`）、resource-monitor 的归一化、mcp-agent 的令牌/超时/回环、https-front 的证书与脱敏、firewall 的回滚持久化 |
 
 ### 6.5 发布流程（版本号 → 打包 → Release）
 
@@ -731,7 +810,7 @@ git push origin v0.3.x
 看插件日志 `logs/plugins/<name>.log`：最常见是入口路径错（`command` 相对插件目录）、没监听 `$PLUGIN_PORT`、或启动超时。
 
 **Q：忘记管理员密码？**
-直接编辑 `data/panel.json` 删掉 `users` 数组（会丢失所有账户），重启面板重新走初始化向导。会话也建议一并清空。
+用 `panel reset-password` 恢复：停服 → 生成强随机新密码写库并吊销全部会话 → 恢复原有服务状态 → 在终端打印新密码（面板原本未运行则不会启动）。不要手工删 `users` 数组，那会丢掉账户与插件配置。
 
 **Q：日志无限变大？**
 核心与插件日志超 20MB 会在启动时轮转（保留 `.1`）。长期运行的实例可自行加 cron 轮转。
@@ -787,6 +866,7 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 先确认设置页的值（`/api/settings` 的 `idle_timeout_minutes`）优先于 `.env`；`keepalive: true` 的插件永远不退。
 0.3.15 修了两个相关问题：从 0 改成非 0 时存量插件会补建计时器；计时器武装时扣除已空闲时间，
 不会再出现「5 分钟设置拖成 10 分钟」。
+0.5.1 进一步保护在途请求（WebSocket / SSE / 长任务）不被空闲退出误杀，认领的保活插件进程死亡可被检测。
 
 ---
 
@@ -826,12 +906,16 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 | `file-manager` | Go | 文件浏览/上传/下载/编辑；`FM_ROOT` 限制根目录；符号链接解析；相对路径 AJAX 范例 |
 | `resource-monitor` | Go | 后台采集 + 原子快照（不再每请求 sleep）；按平台拆分采集实现 |
 | `terminal` | Go | WebSocket + PTY 网页终端；Origin + 网关注入头校验；子进程环境变量白名单 |
+| `terminal` 前端 | — | xterm 5.5.0 CSS（勿用占位文件）；`scrollback: 10000`、可见滚动条、A-/A+ 字号；systemd 无 `HOME` 时家目录兜底到当前用户（root `/root`） |
 | `https-front` | Go | TLS 反代；自签（带 SAN）/已有证书/ACME 三种模式；证书热加载 |
 | `mcp-agent` | Go | MCP Streamable HTTP；Bearer 令牌；命令超时与进程树回收；只读端点回环校验 |
 | `cron` | Go | 管理系统 crontab：行尾标记区分面板/手工条目、人话时间描述与下次运行时间、立即运行一次 |
 | `firewall` | Go | 四套后端（ufw/nft/iptables/firewalld）同一抽象；只用独立表/链、从不碰别人的规则；「预演 → 应用 → 30 秒不确认就自动回滚」；删放行 SSH 的规则要显式确认 |
 | `database` | Go | 凭据 AES-GCM 加密落盘（读不到 `JWT_SECRET` 就拒绝保存）；只读 / 写 / 破坏性三级授权；恢复前自动先备份现网数据 |
 | `docker` | Go | 只用 docker CLI + `--format '{{json .}}'`（不引 SDK）；删容器要手打名字；长任务后台执行 + 进度查询；compose 新旧命令启动时自动探测 |
+
+> `docker` 的 compose 形态探测在 HTTP 监听后异步进行：Python 版 `docker-compose version` 可能耗时数秒，
+> 同步探测会拖过面板 6 秒冷启动就绪窗口；探测完成前暂按 `docker compose`（v2）处理，完成后写日志确定结果。
 
 ### 各插件的外部依赖
 
@@ -854,3 +938,4 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 > 但它们管的都是 Linux 才有的东西（iptables/nft、mysql 客户端、docker），
 > Windows/macOS 上装了只会显示「当前平台不支持」——见 `docs/M3-design.md` §1.1。
 
+> 防火墙未确认变更的回滚快照会持久化落盘，插件在 30 秒确认窗口内重启或崩溃后仍可自动回滚。

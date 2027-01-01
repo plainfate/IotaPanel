@@ -1275,7 +1275,7 @@ func TestDockerErrorTranslation(t *testing.T) {
 	}
 }
 
-// TestIndexPage 守页面本身：浅色莫奈色板在、没有深色兜底、主题从 localStorage 读。
+// TestIndexPage 守页面本身：接入共享主题（配色与深浅由面板统一管理）、没有深色兜底。
 func TestIndexPage(t *testing.T) {
 	s, _ := newTestServer(standardReply)
 	w := doReq(t, s, "GET", "/", "")
@@ -1287,13 +1287,12 @@ func TestIndexPage(t *testing.T) {
 	}
 	page := w.Body.String()
 	for _, want := range []string{
-		"--bg: #f6f4ef",                    // 浅色莫奈配色
-		"body[data-theme=\"ocean\"]",       // 四套色板都在
-		"localStorage.getItem('mp-theme')", // 跟随面板主题
-		"Docker 管理",                        // 页面标题
-		"输入容器名",                            // 删除确认要手打名字
-		"未安装或当前用户无 docker 权限",              // 降级文案
-		"不提供",                              // 明确说明没有一键清理
+		"/css/panel-theme.css", // 共享主题配色（5 套主题 + 深浅模式）
+		"/js/panel-theme.js",   // 跟随面板主题
+		"Docker 管理",            // 页面标题
+		"输入容器名",                // 删除确认要手打名字
+		"未安装或当前用户无 docker 权限",  // 降级文案
+		"不提供",                  // 明确说明没有一键清理
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("页面缺少 %q", want)

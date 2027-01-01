@@ -90,6 +90,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, g.sanitize(err.Error()))
 		return
 	}
+	// 在途保护：长连接/大文件/长任务期间没有新请求，不能让空闲退出把插件杀掉。
+	// 与 UnpinRuntime 成对（defer 保证错误路径也会释放）。
+	g.mgr.PinRuntime(rt)
+	defer g.mgr.UnpinRuntime(rt)
 	g.mgr.Touch(name)
 
 	// 按插件 manifest.bind 连接（支持 0.0.0.0 / 指定网卡 IP 的插件）

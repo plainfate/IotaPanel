@@ -84,7 +84,7 @@ func main() {
 		case "-version", "--version", "-v", "version":
 			fmt.Printf("IotaPanel %s\n", config.Version)
 			os.Exit(0)
-		case "start", "stop", "restart", "uninstall", "status", "log", "help", "-h", "--help":
+		case "start", "stop", "restart", "uninstall", "status", "log", "reset-password", "help", "-h", "--help":
 			runCLI(os.Args[1:])
 			os.Exit(0)
 		case "serve":

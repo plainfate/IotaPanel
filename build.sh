@@ -28,6 +28,9 @@ PLUGINS="${PLUGINS:-file-manager resource-monitor hello terminal https-front mcp
 echo "[1/4] 清理旧的内嵌插件包…"
 rm -rf internal/embed/plugins
 mkdir -p internal/embed/plugins
+# .keep 是仓库跟踪的空文件：它保证干净 clone 上 go:embed all:plugins 有内容可嵌，
+# 清理时顺手重建，避免每次构建都把工作区弄脏。
+touch internal/embed/plugins/.keep
 
 # 编译 Go 插件
 # 插件支持任意语言：把对应产物放进 plugins/<name>/bin/ 并在 manifest 声明入口即可。

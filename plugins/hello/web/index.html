@@ -7,52 +7,159 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hello</title>
+<title data-i18n="pageTitle">Hello</title>
+<link rel="stylesheet" href="/css/panel-theme.css">
+<script src="/js/panel-theme.js"></script>
+<script>
+window.PLUGIN_I18N = {
+  'zh-CN': {
+    pageTitle: 'Hello',
+    heroTitle: 'Hello, iotapanel!',
+    descPart1: '这个插件展示了「极简保活」：它由 Go 编写，常驻内存仅',
+    descStrong: '约 4MB',
+    descPart2: '（早期 Python 版本要 37MB）。它证明插件可以用任意语言、任意体积实现，面板核心只负责分配端口、拉起进程、反向代理。',
+    envIntro: '面板核心通过环境变量与插件通信——下面这些就是核心注入的（点击数值可复制）：',
+    colVar: '变量',
+    colVal: '值',
+    loading: '加载中…',
+    retrying: '重试中…',
+    retry: '重试',
+    loadFailed: '环境变量加载失败：{msg}',
+    emptyEnv: '未获取到环境变量',
+    footNote: '什么都不做 5 分钟后进程会被核心自动回收（保活模式下则常驻）；点「设置 → 端口映射表」可以看到它的端口和 PID。'
+  },
+  'en': {
+    pageTitle: 'Hello',
+    heroTitle: 'Hello, iotapanel!',
+    descPart1: 'This plugin demonstrates a minimal footprint: written in Go, it uses only',
+    descStrong: '~4MB',
+    descPart2: ' of resident memory (the early Python version used 37MB). It shows that plugins can be built in any language at any size, while the panel core only assigns ports, spawns processes, and reverse-proxies requests.',
+    envIntro: 'The panel core communicates with plugins via environment variables — here are the ones injected (click a value to copy):',
+    colVar: 'Variable',
+    colVal: 'Value',
+    loading: 'Loading…',
+    retrying: 'Retrying…',
+    retry: 'Retry',
+    loadFailed: 'Failed to load environment variables: {msg}',
+    emptyEnv: 'No environment variables returned',
+    footNote: 'If idle for 5 minutes, the process is reclaimed automatically by the core (unless keep-alive is enabled). Check Settings → Port Mappings to see its port and PID.'
+  }
+};
+</script>
+<script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-plugin-ui.js"></script>
 <style>
-  :root { --bg:#f6f4ef; --panel:#ffffff; --border:#e3ddd0; --text:#3d3a33; --muted:#8b8678; --accent:#7d9b76; --ok:#7fa05e; }
+  /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
+     这里只写本页布局，不再自带色板。 */
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--bg); color:var(--text); font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif; padding:40px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; max-width:620px; margin:0 auto; padding:30px; }
-  h1 { font-size:20px; margin-bottom:8px; }
-  p { color:var(--muted); font-size:13.5px; line-height:1.8; }
-  code { background:var(--bg); padding:1px 6px; border-radius:5px; color:var(--ok); }
-  table { width:100%; margin-top:14px; border-collapse:collapse; font-size:12.5px; }
-  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--border); }
+  body { background:var(--bg); color:var(--text); font-family:var(--font-sans); font-size:var(--fs-md); line-height:var(--line); padding:var(--space-6); overflow-x:hidden; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:var(--radius-lg);
+    max-width:620px; margin:0 auto; padding:var(--space-6); box-shadow:var(--shadow); }
+  h1 { font-size:var(--fs-xl); margin-bottom:var(--space-2); }
+  p { color:var(--muted); font-size:var(--fs-base); line-height:var(--line); overflow-wrap:anywhere; }
+  code { background:var(--bg-2); border:1px solid var(--border); padding:1px 6px;
+    border-radius:var(--radius-sm); color:var(--ok); font-family:var(--font-mono); font-size:var(--fs-sm); }
+  .tbl-wrap { margin-top:var(--space-3); overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table { width:100%; border-collapse:collapse; font-size:var(--fs-sm); }
+  th, td { text-align:left; padding:var(--space-2) var(--space-3); border-bottom:1px solid var(--border); }
   th { color:var(--muted); font-weight:500; }
-  td:last-child { font-family:ui-monospace,Consolas,monospace; color:var(--ok); word-break:break-all; }
+  td.val { font-family:var(--font-mono); color:var(--ok); word-break:break-all; }
+  td[data-copy] { cursor:copy; }
+  .err-text { color:var(--danger); }
+  .btn { background:var(--panel); border:1px solid var(--accent); color:var(--accent-hi); border-radius:var(--radius-sm);
+    padding:var(--space-2) var(--space-4); font-size:var(--fs-sm); font-family:inherit; cursor:pointer; min-height:36px; }
+  .btn:disabled { opacity:.55; cursor:not-allowed; }
+  .foot { margin-top:var(--space-3); }
+  @media (max-width:720px) {
+    body { padding:var(--space-3); }
+    .card { padding:var(--space-4); }
+    th, td { padding:var(--space-2); }
+    td.val { word-break:break-all; white-space:normal; }
+    .btn { min-height:44px; padding:var(--space-2) var(--space-4); }
+  }
 </style>
 </head>
 <body>
   <div class="card">
-    <h1>👋 Hello, iotapanel!</h1>
+    <h1>👋 <span data-i18n="heroTitle">Hello, iotapanel!</span></h1>
     <p>
-      这个插件展示了「极简保活」：它由 Go 编写，常驻内存仅 <strong>约 4MB</strong>
-      （早期 Python 版本要 37MB）。它证明插件可以用任意语言、任意体积实现，
-      面板核心只负责分配端口、拉起进程、反向代理。
+      <span data-i18n="descPart1">这个插件展示了「极简保活」：它由 Go 编写，常驻内存仅</span><strong data-i18n="descStrong">约 4MB</strong><span data-i18n="descPart2">（早期 Python 版本要 37MB）。它证明插件可以用任意语言、任意体积实现，面板核心只负责分配端口、拉起进程、反向代理。</span>
     </p>
-    <p style="margin-top:10px">
-      面板核心通过环境变量与插件通信——下面这些就是核心注入的：
+    <p style="margin-top:var(--space-3)" data-i18n="envIntro">
+      面板核心通过环境变量与插件通信——下面这些就是核心注入的（点击数值可复制）：
     </p>
-    <table>
-      <thead><tr><th>变量</th><th>值</th></tr></thead>
-      <tbody id="env-body"><tr><td colspan="2">加载中…</td></tr></tbody>
-    </table>
-    <p style="margin-top:12px">
-      什么都不做 5 分钟后进程会被核心自动回收（保活模式下则常驻）；
-      点「设置 → 端口映射表」可以看到它的端口和 PID。
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th data-i18n="colVar">变量</th><th data-i18n="colVal">值</th></tr></thead>
+        <tbody id="env-body"><tr><td colspan="2" class="empty" id="env-status" data-i18n="loading">加载中…</td></tr></tbody>
+      </table>
+    </div>
+    <div id="retry-wrap" style="display:none;margin-top:var(--space-3)">
+      <button class="btn" id="retry-btn" type="button" data-i18n="retry">重试</button>
+    </div>
+    <p class="foot" data-i18n="footNote">
+      什么都不做 5 分钟后进程会被核心自动回收（保活模式下则常驻）；点「设置 → 端口映射表」可以看到它的端口和 PID。
     </p>
   </div>
 <script>
-/* 相对路径 api/info：经面板网关 /p/hello/ 转发 */
-fetch('api/info').then(r => r.json()).then(d => {
+const t = (key, vars) => MPI18N.t(key, vars);
+let lastEnv = null;
+
+function showStatus(text, isErr) {
   const tb = document.getElementById('env-body');
   tb.innerHTML = '';
-  Object.entries(d).forEach(([k, v]) => {
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  td.colSpan = 2;
+  td.id = 'env-status';
+  if (isErr) td.className = 'err-text';
+  td.textContent = text;
+  tr.appendChild(td);
+  tb.appendChild(tr);
+}
+
+function renderEnv(d) {
+  const tb = document.getElementById('env-body');
+  const entries = Object.entries(d || {});
+  if (!entries.length) { showStatus(t('emptyEnv'), false); return; }
+  tb.innerHTML = '';
+  entries.forEach(([k, v]) => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${k}</td><td>${v || '-'}</td>`;
+    const tdK = document.createElement('td');
+    const tdV = document.createElement('td');
+    tdK.textContent = k;
+    tdV.className = 'val';
+    tdV.textContent = v || '-';
+    if (v) tdV.setAttribute('data-copy', v);
+    tr.appendChild(tdK);
+    tr.appendChild(tdV);
     tb.appendChild(tr);
   });
-}).catch(() => {});
+}
+
+async function loadInfo() {
+  const btn = document.getElementById('retry-btn');
+  const wrap = document.getElementById('retry-wrap');
+  btn.disabled = true;
+  showStatus(lastEnv ? t('retrying') : t('loading'), false);
+  wrap.style.display = 'none';
+  try {
+    const r = await fetch('api/info', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    lastEnv = await r.json();
+    renderEnv(lastEnv);
+  } catch (e) {
+    lastEnv = null;
+    showStatus(t('loadFailed', { msg: e && e.message ? e.message : String(e) }), true);
+    wrap.style.display = '';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById('retry-btn').addEventListener('click', loadInfo);
+document.addEventListener('mpi18n:change', () => { if (lastEnv) renderEnv(lastEnv); });
+loadInfo();
 </script>
 </body>
 </html>
