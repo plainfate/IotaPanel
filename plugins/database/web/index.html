@@ -329,6 +329,7 @@ window.PLUGIN_I18N = {
 };
 </script>
 <script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-shared.js"></script>
 <script src="/js/panel-plugin-ui.js"></script>
 <style>
   /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
@@ -687,7 +688,7 @@ window.PLUGIN_I18N = {
 <script>
 const $ = (s) => document.querySelector(s);
 // 统一从共享 MPI18N 取词，支持 {name} 占位
-const t = (key, vars) => (window.MPI18N ? MPI18N.t(key, vars) : key);
+const t = MPI18N.t;
 
 const DESTRUCTIVE = ['DROP','TRUNCATE','DELETE','UPDATE','ALTER','RENAME','GRANT','REVOKE'];
 
@@ -718,27 +719,11 @@ let dangerModalRefresh = null;  // 危险确认弹窗语言重绘回调
 let outModalState = null;       // 输出弹窗缓存
 let restoreRunning = false;
 
-function toast(msg, isErr) {
-  const el = $('#toast');
-  el.textContent = msg;
-  el.className = 'show' + (isErr ? ' err' : '');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = ''; }, 2800);
-}
+const toast = MPUI.pageToast('#toast', 2800);
 
-async function api(path, opts = {}) {
-  const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
-  let data = null;
-  try { data = await res.json(); } catch { /* 非 JSON 响应 */ }
-  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
-  return data;
-}
+const api = MPUI.api;
 
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+const esc = MPUI.esc;
 
 function humanSize(n) {
   if (!n) return '0 B';

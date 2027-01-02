@@ -180,6 +180,7 @@ window.PLUGIN_I18N = {
 };
 </script>
 <script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-shared.js"></script>
 <script src="/js/panel-plugin-ui.js"></script>
 <style>
   /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
@@ -395,7 +396,7 @@ window.PLUGIN_I18N = {
   </div>
 
 <script>
-const t = (key, vars) => (window.MPI18N ? MPI18N.t(key, vars) : key);
+const t = MPI18N.t;
 
 /* ---------- 状态 ---------- */
 let currentPath = '/';    // 当前浏览目录（根内路径）
@@ -413,11 +414,7 @@ let disksErrMsg = '';        // 磁盘加载失败原因（语言切换时重绘
 const $ = (id) => document.getElementById(id);
 
 /* ---------- 工具 ---------- */
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-}
+const esc = MPUI.esc;
 
 function fmtSize(n) {
   n = Number(n || 0);

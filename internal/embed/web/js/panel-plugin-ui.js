@@ -6,7 +6,9 @@
      - 页面里不少命令预览/代码块看起来像按钮，但点了没有任何反应；
        这里统一让 [data-copy]、code、.cmd、pre 支持「点击复制」并给出提示。
      - 复制结果用轻提示反馈，中英文跟随 MPI18N（没有引入 i18n 脚本时用中文兜底）。
-   用法：<script src="/js/panel-plugin-ui.js"></script>（放在页面末尾或 <head> 均可）。
+   纯工具（esc/api/pageToast）在 panel-shared.js；本脚本只负责复制与浮动提示。
+   用法：先引入 panel-shared.js，再引入 <script src="/js/panel-plugin-ui.js"></script>
+   （放在页面末尾或 <head> 均可）。
    ============================================================ */
 (function () {
   'use strict';
@@ -106,8 +108,8 @@
     });
   });
 
-  window.MPUI = {
-    copyText: copyText,
-    toast: toast
-  };
+  // 不覆盖 panel-shared.js 已经挂在 MPUI 上的纯工具。
+  window.MPUI = window.MPUI || {};
+  window.MPUI.copyText = copyText;
+  window.MPUI.toast = toast;
 })();

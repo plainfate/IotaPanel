@@ -7,17 +7,9 @@
 /* ---------- 通用工具 ---------- */
 const $ = (sel) => document.querySelector(sel);
 
-/** 封装 fetch：统一 JSON、错误处理与未登录跳转 */
-async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
-    ...opts,
-  });
-  let data = null;
-  try { data = await res.json(); } catch { /* 非 JSON 响应忽略 */ }
-  if (res.status === 401) { location.href = '/login'; throw new Error('401'); }
-  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
-  return data;
+/** 封装 fetch：统一 JSON、错误处理与未登录跳转（请求逻辑在 panel-shared.js） */
+function api(path, opts = {}) {
+  return MPUI.api(path, opts, { redirectOn401: true });
 }
 
 /** 顶部轻提示 */
@@ -31,14 +23,8 @@ function toast(msg, type = 'ok') {
   toast._t = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
-/** HTML 转义，防止插件元信息注入 */
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-    // 单引号与反引号也要转：插件名/标题来自 manifest，可能被拼进单引号或模板字符串上下文
-    .replace(/'/g, '&#39;').replace(/`/g, '&#96;');
-}
+/** HTML 转义（共享实现，额外转义反引号） */
+const esc = MPUI.esc;
 
 /** 按当前界面语言选择中文/英文字段（manifest 的 title_en / description_en 等） */
 function pickLang(zh, en) {

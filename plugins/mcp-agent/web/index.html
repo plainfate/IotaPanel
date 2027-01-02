@@ -111,6 +111,7 @@ window.PLUGIN_I18N = {
 };
 </script>
 <script src="/js/panel-plugin-i18n.js"></script>
+<script src="/js/panel-shared.js"></script>
 <script src="/js/panel-plugin-ui.js"></script>
 <style>
 /* 配色与基础尺度来自共享主题 /css/panel-theme.css（由 /js/panel-theme.js 维护 <html data-theme data-mode>），
@@ -215,7 +216,8 @@ input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offse
   </div>
 </div>
 <script>
-const t = (key, vars) => MPI18N.t(key, vars);
+const t = MPI18N.t;
+
 // 令牌只从文本节点读取：脚本里没有任何硬编码的令牌，
 // 因此令牌内容（哪怕是手工填写的怪字符）无法影响脚本解析。
 function tokenValue(){ return document.getElementById('token').textContent.trim(); }
