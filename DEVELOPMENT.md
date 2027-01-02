@@ -144,7 +144,6 @@ IotaPanel/
 │       │   ├── js/panel-plugin-i18n.js  # 官方插件页共享中英文切换（window.PLUGIN_I18N / MPI18N）
 │       │   ├── js/panel-plugin-ui.js    # 官方插件页共享点击复制与 toast（MPUI）
 │       └── plugins/          #   官方插件包（build.sh 生成；.keep 被跟踪以保证干净 clone 可编译）
-├── promo.html                # 黑白简约风格的独立介绍页
 ├── plugins/                  # 官方插件源码（10 个：含 cron/firewall/database/docker 等）
 ├── scripts/                  # 辅助脚本（e2e-plugins.sh / e2e-plugins.ps1 冒烟测试）
 ├── build.sh                  # 构建脚本（插件编译内嵌 + 核心编译；Windows 目标自动补 .exe）
@@ -310,7 +309,7 @@ limitAPIBody（/api/* 请求体 ≤ 64 KiB） → logRequests（访问日志） 
 ### 4.8 前端 `internal/embed/web/`
 
 - **纯原生 HTML/CSS/JS，无构建步骤**——编译期内嵌进二进制，所以保持"单一自包含文件"。
-- 页面：`login.html`（登录）、`setup.html`（初始化向导，含令牌步骤）、`index.html`（主界面）；仓库根目录另有独立介绍页 `promo.html`（黑白简约风格）。
+- 页面：`login.html`（登录）、`setup.html`（初始化向导，含令牌步骤）、`index.html`（主界面）。
 - `js/app.js`：主逻辑（路由、侧边栏、插件页、设置页）；`js/i18n.js`：**简体中文 / English** 两种语言，
   所有可见文案都应带 `data-i18n`（或缺省走 `t()`），不要硬编码中文。
 - **主题约定（核心与全部官方插件页统一）**：

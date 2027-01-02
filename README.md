@@ -421,7 +421,6 @@ internal/
   gateway/                 # 反向代理网关
   api/                     # REST API 与页面路由
   embed/                   # 内嵌前端 + 官方插件包（build.sh 生成）
-promo.html                 # 黑白简约风格的独立介绍页
     web/
       css/panel-theme.css  # 核心与插件共用的主题 token（5 主题 × 浅/深模式）
       js/panel-theme.js    # 共享主题切换/iframe 跟随脚本
