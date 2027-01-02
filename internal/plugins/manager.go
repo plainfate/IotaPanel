@@ -18,11 +18,8 @@ package plugins
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +28,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"iotapanel/internal/config"
@@ -174,9 +170,6 @@ func NewManager(home string, idle time.Duration, portLo, portHi int, store Store
 	return m
 }
 
-// IdleTimeout 返回当前空闲退出时间（0 = 不自动退出）。
-func (m *Manager) IdleTimeout() time.Duration { return time.Duration(m.idle.Load()) }
-
 // IsStarting 报告该插件是否有正在进行的冷启动。
 // 安装/更新插件前用它避开「一边拉起旧二进制、一边替换目录」的竞态。
 func (m *Manager) IsStarting(name string) bool {
@@ -202,29 +195,6 @@ func (m *Manager) WaitStarting(ctx context.Context, name string) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-// SetIdle 动态调整空闲退出时间（设置页保存后调用）。
-//
-// 除了换数值，还必须补建计时器：从「0（不退出）」改成「30 分钟」时，
-// 已经在跑的插件此前从未被武装过计时器，若只改数值，它们会永远不退出，
-// 用户会以为设置没生效，只能重启核心。
-func (m *Manager) SetIdle(d time.Duration) {
-	m.idle.Store(int64(d))
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for name, rt := range m.runtimes {
-		// 先停掉旧计时器：只改数值不重设的话，从 30 分钟改到 1 分钟不会生效，
-		// 改成 0（不自动退出）也不会取消已经武装的计时器。
-		if rt.timer != nil {
-			rt.timer.Stop()
-			rt.timer = nil
-		}
-		if d <= 0 || m.store.IsKeepalive(name) || rt.inflight.Load() > 0 {
-			continue
-		}
-		m.armIdleLocked(rt)
 	}
 }
 
@@ -381,22 +351,6 @@ func (m *Manager) Start(name string) (*Runtime, error) {
 	return rt, nil
 }
 
-// waitReady 等待一个已登记的 Runtime 就绪。
-func waitReady(name string, rt *Runtime) (*Runtime, error) {
-	if rt.ready == nil { // 认领的残留进程：端口已在监听，无需等待
-		return rt, nil
-	}
-	select {
-	case <-rt.ready:
-		if rt.readyErr != nil {
-			return nil, rt.readyErr
-		}
-		return rt, nil
-	case <-time.After(readinessTimeout + 2*time.Second):
-		return nil, fmt.Errorf("插件 %s 正在启动，等待超时", name)
-	}
-}
-
 // launch 完成一次真正的冷启动：解析 manifest、分配端口、拉起进程、等待端口就绪。
 // 全程不持全局锁；任何一步失败都会自行清理已拉起的进程。
 func (m *Manager) launch(name string) (*Runtime, error) {
@@ -511,18 +465,6 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	return rt, nil
 }
 
-// startupTail 取插件日志末尾若干行，用于拼「启动失败」的原因。
-func startupTail(logPath string) string {
-	tail, err := tailLog(logPath, 20)
-	if err != nil {
-		return "插件日志不可读"
-	}
-	if s := strings.TrimSpace(tail); s != "" {
-		return s
-	}
-	return "插件无任何输出，可能是入口程序立即退出"
-}
-
 // reap 在插件进程退出后清理运行条目。
 func (m *Manager) reap(name string, rt *Runtime) {
 	_ = rt.cmd.Wait()
@@ -562,65 +504,6 @@ func (m *Manager) Restart(name string) error {
 	_ = m.Stop(name)
 	_, err := m.Start(name)
 	return err
-}
-
-// Touch 记录插件活跃时间并重置空闲计时器（事件驱动，无常驻轮询）。
-func (m *Manager) Touch(name string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	rt, ok := m.runtimes[name]
-	if !ok || rt == nil {
-		return
-	}
-	rt.lastUse.Store(time.Now().UnixNano())
-	if idle := m.IdleTimeout(); rt.timer != nil && idle > 0 && !m.store.IsKeepalive(name) {
-		rt.timer.Reset(idle)
-	}
-}
-
-// PinRuntime 标记一次「在途请求」开始（网关转发前调用，必须与 UnpinRuntime 成对）。
-//
-// 为什么要单独计数而不是只 Touch：WebSocket、SSE、大文件下载、Docker pull 这类
-// 请求可能持续几分钟到几十分钟，期间没有新的 HTTP 请求进来，只看 lastUse 会让
-// 空闲退出在连接中途把插件杀掉。在途期间直接停掉空闲计时器，最后一个请求结束时
-// 再重新武装。
-func (m *Manager) PinRuntime(rt *Runtime) {
-	if rt == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cur, ok := m.runtimes[rt.name]
-	if !ok || cur != rt {
-		return // 已被停止/替换，不要给旧 Runtime 记数
-	}
-	rt.inflight.Add(1)
-	if rt.timer != nil {
-		rt.timer.Stop()
-		rt.timer = nil
-	}
-	rt.lastUse.Store(time.Now().UnixNano())
-}
-
-// UnpinRuntime 标记一次在途请求结束；没有在途请求后按空闲策略重新武装计时器。
-func (m *Manager) UnpinRuntime(rt *Runtime) {
-	if rt == nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cur, ok := m.runtimes[rt.name]
-	if !ok || cur != rt {
-		return
-	}
-	if rt.inflight.Add(-1) > 0 {
-		return
-	}
-	rt.inflight.Store(0)
-	rt.lastUse.Store(time.Now().UnixNano())
-	if !m.store.IsKeepalive(rt.name) {
-		m.armIdleLocked(rt)
-	}
 }
 
 // Status 返回插件运行状态。
@@ -663,29 +546,6 @@ func (m *Manager) statusLocked(name string) Status {
 	return Status{Running: false}
 }
 
-// ApplyKeepalive 在运行中切换保活状态：
-// 开启则取消空闲计时器；关闭则按当前空闲策略重新武装。
-func (m *Manager) ApplyKeepalive(name string, enabled bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	rt, ok := m.runtimes[name]
-	if !ok || rt == nil {
-		return
-	}
-	if enabled {
-		if rt.timer != nil {
-			rt.timer.Stop()
-			rt.timer = nil
-		}
-		m.log.Info("plugin keepalive enabled", "plugin", name)
-	} else {
-		if rt.timer == nil {
-			m.armIdleLocked(rt)
-			m.log.Info("plugin keepalive disabled, idle timer armed", "plugin", name)
-		}
-	}
-}
-
 // Shutdown 处理核心退出：仅停止未开启保活的插件，保活插件进程保留（核心重启后由 Load 复用）。
 //
 // 停止是并行的：killProc 对每个插件最多要等 3 秒优雅退出，串行会让退出时间随插件数量线性增长
@@ -714,219 +574,3 @@ func (m *Manager) Shutdown() {
 }
 
 // ---------- 内部 ----------
-
-func (m *Manager) armIdleLocked(rt *Runtime) {
-	idle := m.IdleTimeout()
-	if idle <= 0 {
-		return
-	}
-	// 首次武装时扣除「已经空闲掉的时间」。
-	// 不扣的话，计时器按完整 idle 起跳、到点才发现刚被访问过又顺延一轮，
-	// 最坏情况下「5 分钟空闲退出」会拖成 10 分钟，与设置页的承诺对不上。
-	if since := time.Since(time.Unix(0, rt.lastUse.Load())); since > 0 && since < idle {
-		idle -= since
-	}
-	rt.timer = time.AfterFunc(idle, func() {
-		m.mu.Lock()
-		cur, ok := m.runtimes[rt.name]
-		if !ok || cur != rt {
-			m.mu.Unlock()
-			return
-		}
-		if m.store.IsKeepalive(rt.name) {
-			m.mu.Unlock()
-			return
-		}
-		// 计时器已触发但回调排队期间用户把空闲退出改成了 0（不自动退出）：
-		// 此时不能再按旧策略删进程，否则「关掉空闲退出」形同虚设。
-		if m.IdleTimeout() <= 0 {
-			rt.timer = nil
-			m.mu.Unlock()
-			return
-		}
-		// 有在途请求（WebSocket / SSE / 大文件 / 长任务）时绝不杀进程；
-		// 计时器就此结束，等最后一个请求 Unpin 时重新武装。
-		if rt.inflight.Load() > 0 {
-			m.mu.Unlock()
-			return
-		}
-		// 计时器触发时刻可能被其它 goroutine 顺延过一次，按最后活跃时间再判
-		if remain := m.IdleTimeout(); remain > 0 && time.Since(time.Unix(0, rt.lastUse.Load())) < remain {
-			rt.timer.Reset(remain) // 刚被 Touch 过，顺延
-			m.mu.Unlock()
-			return
-		}
-		delete(m.runtimes, rt.name)
-		m.savePortMapLocked()
-		m.mu.Unlock()
-		killProc(rt)
-		m.log.Info("plugin idle-exited, memory released", "plugin", rt.name)
-	})
-}
-
-// allocPortLocked 在端口池中寻找未被本管理器与系统占用的端口。
-// bind 用于探测：插件监听 0.0.0.0 / 指定 IP 时也检查对应地址，避免端口冲突。
-func (m *Manager) allocPortLocked(bind string) (int, error) {
-	if bind == "" {
-		bind = "127.0.0.1"
-	}
-	for p := m.PortLo; p <= m.PortHi; p++ {
-		if _, reserved := m.reserved[p]; reserved {
-			continue
-		}
-		inUse := false
-		for _, rt := range m.runtimes {
-			if rt.port == p {
-				inUse = true
-				break
-			}
-		}
-		if inUse || isListening("127.0.0.1", p) || (bind != "127.0.0.1" && isListening(bind, p)) {
-			continue
-		}
-		return p, nil
-	}
-	return 0, errors.New("插件端口池已耗尽")
-}
-
-// readPortMap 读取 port-map.json。
-//
-// 解析失败必须报错而不是静默返回空映射：这份文件决定「核心重启后要不要认领残留进程」，
-// 静默当空处理会让保活插件变成孤儿进程占着端口，而用户在界面上看不到任何异常。
-// 损坏的文件另存为 .corrupt 留证，避免下次写盘直接覆盖掉排查线索。
-func (m *Manager) readPortMap() (map[string]PortMapEntry, error) {
-	out := map[string]PortMapEntry{}
-	data, err := os.ReadFile(m.portMapPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil // 首次运行，正常
-		}
-		return out, err
-	}
-	if len(data) == 0 {
-		return out, nil
-	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		_ = os.Rename(m.portMapPath, m.portMapPath+".corrupt")
-		return map[string]PortMapEntry{}, fmt.Errorf("port-map.json 内容损坏（已留存为 port-map.json.corrupt）: %w", err)
-	}
-	return out, nil
-}
-
-// savePortMapLocked 把当前运行中的插件写入 port-map.json（临时文件 + 原子替换）。
-func (m *Manager) savePortMapLocked() {
-	out := map[string]PortMapEntry{}
-	for name, rt := range m.runtimes {
-		out[name] = PortMapEntry{
-			Port:      rt.port,
-			PID:       rt.pid,
-			StartedAt: rt.startedAt.Format(time.RFC3339),
-		}
-	}
-	data, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		m.log.Warn("序列化端口映射失败", "err", err)
-		return
-	}
-	dir := filepath.Dir(m.portMapPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		m.log.Warn("创建端口映射目录失败", "path", dir, "err", err)
-		return
-	}
-	tmp := m.portMapPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		m.log.Warn("写入端口映射失败（重启后可能无法认领插件进程）", "path", tmp, "err", err)
-		return
-	}
-	if err := os.Rename(tmp, m.portMapPath); err != nil {
-		m.log.Warn("替换端口映射失败（重启后可能无法认领插件进程）", "path", m.portMapPath, "err", err)
-	}
-}
-
-// waitPort 在超时时间内轮询 TCP 端口，等待插件进程就绪。
-func waitPort(bind string, port int, timeout time.Duration) error {
-	addr := net.JoinHostPort(bind, strconv.Itoa(port))
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
-		if err == nil {
-			conn.Close()
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return errors.New("timeout waiting for plugin port")
-}
-
-// isListening 探测指定地址的 TCP 端口是否已被监听。
-func isListening(host string, port int) bool {
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 300*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
-}
-
-// killProc 向插件进程发送 SIGTERM，最多等待 3 秒后 SIGKILL。
-// 发送前校验进程启动时间：PID 已被系统回收复用时绝不向无关进程发信号。
-// 使用 os.FindProcess + Signal（跨平台，Windows 亦可编译运行）。
-func killProc(rt *Runtime) {
-	if rt.pid <= 0 {
-		return
-	}
-	proc, err := os.FindProcess(rt.pid)
-	if err != nil {
-		return
-	}
-	if !sameProcess(rt) {
-		return // 原进程已不存在 / PID 被复用
-	}
-	if runtime.GOOS == "windows" {
-		// Windows 上没有可被捕获的 SIGTERM：Signal(syscall.SIGTERM) 直接报错并被忽略，
-		// 再空等 3 秒优雅窗口纯属浪费（每次 stop / restart / 卸载都白等 3 秒）。
-		_ = proc.Kill()
-		return
-	}
-	_ = proc.Signal(syscall.SIGTERM)
-	for i := 0; i < 30; i++ { // 最多等 3 秒优雅退出
-		time.Sleep(100 * time.Millisecond)
-		if !sameProcess(rt) {
-			return // 原进程已退出（或 PID 被复用），不再处理
-		}
-	}
-	_ = proc.Signal(syscall.SIGKILL)
-}
-
-// sameProcess 确认 PID 仍是 Runtime 当初拉起的那个进程：
-// 优先比较 /proc 启动节拍（unix）；无法获取时退化为存活探测。
-func sameProcess(rt *Runtime) bool {
-	if rt.startTick > 0 {
-		if tick, ok := procStartTick(rt.pid); !ok || tick != rt.startTick {
-			return false
-		}
-		return true
-	}
-	return processAlive(rt.pid)
-}
-
-// tailLog 读取日志文件最后 n 行（启动失败诊断用）。
-func tailLog(path string, n int) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n"), nil
-}
-
-// rotateLog 简单轮转：文件超过 maxBytes 时把当前文件改名为 .1（覆盖旧的 .1）。
-// 在每次打开日志前调用，防止日志无限增长。
-func rotateLog(path string, maxBytes int64) {
-	if fi, err := os.Stat(path); err == nil && fi.Size() > maxBytes {
-		_ = os.Rename(path, path+".1")
-	}
-}
