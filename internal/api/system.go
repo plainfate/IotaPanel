@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"iotapanel/internal/plugins"
 )
@@ -33,8 +32,11 @@ import (
 //   - 非 systemd：调用自身 CLI restart（停止旧进程 + 分离式重拉）
 func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "msg": "重启已触发，约 2 秒后恢复，请稍后刷新页面"})
+	// 先把响应真正写出去，再启动重启子进程；不靠固定 sleep 猜“应该发完了”。
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		s.log.Warn("刷新重启响应失败", "err", err)
+	}
 	go func() {
-		time.Sleep(500 * time.Millisecond) // 确保响应已发出
 		exe, err := os.Executable()
 		if err != nil {
 			s.log.Error("重启失败：无法定位自身二进制", "err", err)

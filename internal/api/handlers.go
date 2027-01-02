@@ -17,6 +17,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -248,15 +249,18 @@ type bundledInstallResult struct {
 //   - 安装失败时尽量把旧版本重新拉起来，避免一次失败的更新让插件直接不可用。
 func (s *Server) installBundled(name string) (bundledInstallResult, error) {
 	var res bundledInstallResult
-	s.installMu.Lock()
-	defer s.installMu.Unlock()
 	// 冷启动进行中不要替换目录：旧进程可能刚拉起、runtimes 里还没有它，
 	// 此时装完会被当成「未运行」而不重启，用户以为更新了、实际跑的还是旧二进制。
-	// 等启动结束（通常 1-2 秒）；超时则让用户稍后再试。
-	waitUntil := time.Now().Add(10 * time.Second)
-	for s.mgr.IsStarting(name) && time.Now().Before(waitUntil) {
-		time.Sleep(50 * time.Millisecond)
+	// 用 manager 的启动完成信号等待（最多 10 秒），且不在 installMu 内等待，
+	// 避免一个慢插件把其他安装/更新一起堵住。
+	waitCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.mgr.WaitStarting(waitCtx, name); err != nil {
+		return res, fmt.Errorf("插件 %s 正在启动，请稍后重试", name)
 	}
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+	// 等待期间可能有另一个安装流程重新触发了启动；拿到锁后再确认一次。
 	if s.mgr.IsStarting(name) {
 		return res, fmt.Errorf("插件 %s 正在启动，请稍后重试", name)
 	}

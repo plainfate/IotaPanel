@@ -21,6 +21,7 @@
 # ============================================================
 set -euo pipefail
 cd "$(dirname "$0")"
+source scripts/plugins.sh
 
 VERSION=""
 TARGETS=""
@@ -43,7 +44,10 @@ done
 if [ -z "$VERSION" ]; then
   VERSION=$(grep -o 'Version = "[^"]*"' internal/config/config.go | head -1 | grep -o '"[^"]*"' | tr -d '"' || true)
 fi
-[ -z "$VERSION" ] && VERSION="0.5.1"
+if [ -z "$VERSION" ]; then
+  echo "错误: 无法从 internal/config/config.go 读取版本号，请用 --version 指定。" >&2
+  exit 1
+fi
 
 # 默认目标（全部平台；本机架构由 go env 判断，见文件末尾）
 if [ -z "$TARGETS" ]; then
@@ -73,15 +77,6 @@ done
 #   - firewall / database / docker 是 M3 的 Linux 专用插件：三者都能三平台编译，
 #     但它们管的是 iptables/nft、mysql 客户端、docker CLI——Windows/macOS 上装了也只能显示
 #     「当前平台不支持」，所以只进 linux 行（docs/M3-design.md §1.1 的约定）。
-plugin_list() {
-  case "$1" in
-    linux-*)   echo "file-manager resource-monitor hello terminal https-front mcp-agent cron firewall database docker" ;;
-    darwin-*)  echo "file-manager resource-monitor hello terminal https-front mcp-agent cron" ;;
-    windows-*) echo "file-manager resource-monitor hello https-front mcp-agent cron" ;;
-    *)         echo "file-manager resource-monitor hello" ;;
-  esac
-}
-
 pack_platform() {
   local os_arch="$1"
   local os="${os_arch%-*}"

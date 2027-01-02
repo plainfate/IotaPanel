@@ -17,6 +17,7 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -183,6 +184,25 @@ func (m *Manager) IsStarting(name string) bool {
 	defer m.mu.Unlock()
 	_, ok := m.starting[name]
 	return ok
+}
+
+// WaitStarting 等待指定插件当前的启动流程结束。
+//
+// 没有启动中的调用时立即返回；ctx 超时返回 ctx.Err()，由调用方决定是否重试。
+// 调用方不应在持有安装锁时等待，避免一个慢插件阻塞其他安装/更新。
+func (m *Manager) WaitStarting(ctx context.Context, name string) error {
+	m.mu.Lock()
+	sc := m.starting[name]
+	m.mu.Unlock()
+	if sc == nil {
+		return nil
+	}
+	select {
+	case <-sc.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // SetIdle 动态调整空闲退出时间（设置页保存后调用）。

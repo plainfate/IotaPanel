@@ -28,7 +28,6 @@ package api
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -95,40 +94,7 @@ func (s *Server) handleStoreInstallURL(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 1. 下载（带 SSRF 防护的客户端）
-	client := newSafeHTTPClient(60 * time.Second)
-	resp, err := client.Get(req.URL)
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "下载失败: " + err.Error()})
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("下载失败: HTTP %d", resp.StatusCode)})
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRemotePluginSize+1))
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "读取下载内容失败: " + err.Error()})
-		return
-	}
-	if len(data) > maxRemotePluginSize {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": fmt.Sprintf("插件包过大（超过 %d MB）", maxRemotePluginSize>>20),
-		})
-		return
-	}
-
-	// 2. SHA256 校验
-	if wantHash != "" {
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != wantHash {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "SHA256 校验失败，包可能被篡改或下载不完整"})
-			return
-		}
-	}
-
-	// 3. 解压到临时目录（流式落盘，不把整包读进内存）
+	// 1. 准备临时目录；下载到临时文件，边下边算 SHA256（不把整包读进内存）。
 	pluginRoot := filepath.Join(s.cfg.Home, "plugins")
 	if err := os.MkdirAll(pluginRoot, 0o755); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -147,7 +113,61 @@ func (s *Server) handleStoreInstallURL(w http.ResponseWriter, r *http.Request) {
 	// 任何一步失败都要清掉临时目录（临时目录不在 plugins/ 下，不会被插件扫描误认）
 	defer os.RemoveAll(tmpDir)
 
-	name, err := unpackPluginPackageTo(data, tmpDir)
+	pkgWriter, err := os.CreateTemp(tmpRoot, "download-remote-")
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "创建临时文件失败: " + err.Error()})
+		return
+	}
+	pkgPath := pkgWriter.Name()
+	defer os.Remove(pkgPath)
+	defer func() { _ = pkgWriter.Close() }()
+
+	client := newSafeHTTPClient(60 * time.Second)
+	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, req.URL, nil)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "下载失败: " + err.Error()})
+		return
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "下载失败: " + err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("下载失败: HTTP %d", resp.StatusCode)})
+		return
+	}
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(pkgWriter, hasher), io.LimitReader(resp.Body, maxRemotePluginSize+1))
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "读取下载内容失败: " + err.Error()})
+		return
+	}
+	if n > maxRemotePluginSize {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("插件包过大（超过 %d MB）", maxRemotePluginSize>>20),
+		})
+		return
+	}
+	if err := pkgWriter.Close(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "关闭下载文件失败: " + err.Error()})
+		return
+	}
+	if wantHash != "" && hex.EncodeToString(hasher.Sum(nil)) != wantHash {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "SHA256 校验失败，包可能被篡改或下载不完整"})
+		return
+	}
+
+	// 2. 解压到临时目录（从磁盘流式读，不把整包读进内存）
+	pkgReader, err := os.Open(pkgPath)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "打开下载文件失败: " + err.Error()})
+		return
+	}
+	defer pkgReader.Close()
+
+	name, err := unpackPluginPackageTo(pkgReader, tmpDir)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "插件包解析失败: " + err.Error()})
 		return
@@ -174,49 +194,85 @@ func (s *Server) handleStoreInstallURL(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	dest := filepath.Join(pluginRoot, name)
-	// 已装版本先备份，替换失败可回滚
-	backup := ""
-	if _, err := os.Stat(dest); err == nil {
-		backup = dest + ".bak-" + time.Now().Format("20060102150405")
-		if err := os.Rename(dest, backup); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "备份旧版本失败: " + err.Error()})
-			return
-		}
-	}
-	if err := os.Rename(tmpDir, dest); err != nil {
-		if backup != "" {
-			_ = os.Rename(backup, dest) // 回滚
-		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "安装失败: " + err.Error()})
-		return
-	}
-	if backup != "" {
-		_ = os.RemoveAll(backup)
-	}
-
-	// 5. 登记（保持已有 keepalive 设置）
-	keepalive := false
-	if _, installed := s.db.GetPlugin(name); installed {
-		keepalive = s.db.IsKeepalive(name) // 升级时保留保活设置
-	}
-	if err := s.db.UpsertPlugin(db.PluginRecord{
-		Name: mf.Name, Title: mf.Title, Version: mf.Version,
-		Author: mf.Author, Description: mf.Description,
-		InstalledAt: db.Now(), Source: "remote",
-	}); err != nil {
+	// 3. 原子替换文件并登记数据库；任何一步失败都回滚到旧版本。
+	if err := s.registerRemotePlugin(name, mf, tmpDir, pluginRoot, req.URL, wantHash != ""); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	_ = s.db.SetKeepalive(name, keepalive || mf.Keepalive)
-	s.log.Info("plugin installed from URL", "plugin", name, "version", mf.Version,
-		"url", req.URL, "sha256_verified", wantHash != "")
 
 	out := map[string]any{"ok": true, "plugin": name, "version": mf.Version}
 	if warning != "" {
 		out["warning"] = warning
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// registerRemotePlugin 把已经校验过的插件目录原子替换到 plugins/<name>，
+// 再登记数据库。文件替换成功后若数据库写入失败，会删除新版本并恢复旧版本。
+// 调用方负责临时目录的清理；成功时 tmpDir 已被重命名为正式目录。
+func (s *Server) registerRemotePlugin(name string, mf *plugins.Manifest, tmpDir, pluginRoot, rawURL string, shaVerified bool) error {
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+
+	dest := filepath.Join(pluginRoot, name)
+	backup := ""
+	if _, err := os.Stat(dest); err == nil {
+		backup = dest + ".bak-" + time.Now().Format("20060102150405")
+		if err := os.Rename(dest, backup); err != nil {
+			return fmt.Errorf("备份旧版本失败: %w", err)
+		}
+	}
+	if err := os.Rename(tmpDir, dest); err != nil {
+		if backup != "" {
+			if rbErr := os.Rename(backup, dest); rbErr != nil {
+				return fmt.Errorf("安装失败: %w（回滚旧版本失败: %v）", err, rbErr)
+			}
+		}
+		return fmt.Errorf("安装失败: %w", err)
+	}
+
+	existingKeepalive := false
+	if _, installed := s.db.GetPlugin(name); installed {
+		existingKeepalive = s.db.IsKeepalive(name)
+	}
+	if err := s.db.UpsertPlugin(db.PluginRecord{
+		Name: mf.Name, Title: mf.Title, Version: mf.Version,
+		Author: mf.Author, Description: mf.Description,
+		InstalledAt: db.Now(), Source: "remote",
+	}); err != nil {
+		if rmErr := os.RemoveAll(dest); rmErr != nil {
+			s.log.Error("安装回滚：删除新版本失败", "plugin", name, "err", rmErr)
+		}
+		if backup != "" {
+			if rbErr := os.Rename(backup, dest); rbErr != nil {
+				s.log.Error("安装回滚：恢复旧版本失败", "plugin", name, "err", rbErr)
+			}
+		}
+		return err
+	}
+	if err := s.db.SetKeepalive(name, existingKeepalive || mf.Keepalive); err != nil {
+		s.log.Warn("设置插件保活失败", "plugin", name, "err", err)
+	}
+	if backup != "" {
+		if err := os.RemoveAll(backup); err != nil {
+			s.log.Warn("清理旧版本备份失败", "plugin", name, "backup", backup, "err", err)
+		}
+	}
+	s.log.Info("plugin installed from URL", "plugin", name, "version", mf.Version,
+		"url", redactURL(rawURL), "sha256_verified", shaVerified)
+	return nil
+}
+
+// redactURL 去掉 URL 中的用户信息、查询串和片段，避免把令牌写进日志。
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }
 
 // isBlockedAddr 判断目标地址是否属于禁止访问的范围（防 SSRF）。
@@ -288,8 +344,8 @@ func newSafeHTTPClient(timeout time.Duration) *http.Client {
 // 为什么流式落盘而不是先解到内存：旧实现把整包解进 map[string][]byte 再写盘，
 // 单个插件包里可能有大二进制，全量读入内存与「堆上限 48MB」的极简目标直接冲突
 // （原先 256MB 的解压上限足以把面板直接打爆）。
-func unpackPluginPackageTo(data []byte, target string) (string, error) {
-	gr, err := gzip.NewReader(bytes.NewReader(data))
+func unpackPluginPackageTo(r io.Reader, target string) (string, error) {
+	gr, err := gzip.NewReader(r)
 	if err != nil {
 		return "", fmt.Errorf("不是有效的 gzip 压缩包: %w", err)
 	}

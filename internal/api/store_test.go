@@ -79,7 +79,7 @@ func TestUnpackPluginPackageValid(t *testing.T) {
 		"demo/bin/run":       "#!/bin/sh\n",
 	})
 	dir := t.TempDir()
-	name, err := unpackPluginPackageTo(data, dir)
+	name, err := unpackPluginPackageTo(bytes.NewReader(data), dir)
 	if err != nil {
 		t.Fatalf("valid package rejected: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestUnpackPluginPackageRejectsTraversal(t *testing.T) {
 	data := buildPluginPackage(t, map[string]string{
 		"../../etc/cron.d/evil": "x",
 	})
-	if _, err := unpackPluginPackageTo(data, t.TempDir()); err == nil {
+	if _, err := unpackPluginPackageTo(bytes.NewReader(data), t.TempDir()); err == nil {
 		t.Fatal("path traversal accepted")
 	}
 }
@@ -108,7 +108,7 @@ func TestUnpackPluginPackageRejectsMultipleTopDirs(t *testing.T) {
 		"a/manifest.yaml": "name: a\n",
 		"b/manifest.yaml": "name: b\n",
 	})
-	if _, err := unpackPluginPackageTo(data, t.TempDir()); err == nil {
+	if _, err := unpackPluginPackageTo(bytes.NewReader(data), t.TempDir()); err == nil {
 		t.Fatal("multiple top-level dirs accepted")
 	}
 }
@@ -117,20 +117,20 @@ func TestUnpackPluginPackageRequiresManifest(t *testing.T) {
 	data := buildPluginPackage(t, map[string]string{
 		"demo/readme.txt": "hi",
 	})
-	if _, err := unpackPluginPackageTo(data, t.TempDir()); err == nil {
+	if _, err := unpackPluginPackageTo(bytes.NewReader(data), t.TempDir()); err == nil {
 		t.Fatal("package without manifest.yaml accepted")
 	}
 }
 
 func TestUnpackPluginPackageRejectsNonGzip(t *testing.T) {
-	if _, err := unpackPluginPackageTo([]byte("this is not gzip"), t.TempDir()); err == nil {
+	if _, err := unpackPluginPackageTo(bytes.NewReader([]byte("this is not gzip")), t.TempDir()); err == nil {
 		t.Fatal("non-gzip payload accepted")
 	}
 }
 
 func TestUnpackPluginPackageRejectsSymlink(t *testing.T) {
 	data := buildPluginPackageWithLink(t, "demo/link", "/etc/passwd")
-	if _, err := unpackPluginPackageTo(data, t.TempDir()); err == nil {
+	if _, err := unpackPluginPackageTo(bytes.NewReader(data), t.TempDir()); err == nil {
 		t.Fatal("符号链接条目被接受了（可用来穿透目录读任意文件）")
 	}
 }
