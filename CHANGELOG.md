@@ -3,6 +3,15 @@
 本文件记录 IotaPanel 的版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 `主版本.次版本.修订号`。
 
+## [Unreleased]
+
+### 文档与仓库
+
+- 移除仓库内的 `promo.html` 及 README/DEVELOPMENT 中的引用；宣传页只保留在 PanelBlog。
+- 移除 README 中已失效的社区插件仓库/插件列表入口，并注明当前官方插件位置。
+- 添加 `.github/CODEOWNERS`，PR 合并到 `main` 需维护者审核。
+- 同步补全 `README.en.md` 的安装/打包、日常使用、HTTPS、对比、项目结构、路线图与 MCP Agent 教程；更新 `package.sh` 版本示例和 README 打包表。
+
 ## [0.5.1] - 2027-01-01
 
 ### 新增（Added）

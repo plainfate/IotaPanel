@@ -322,7 +322,7 @@ limitAPIBody（/api/* 请求体 ≤ 64 KiB） → logRequests（访问日志） 
    - `js/panel-theme.js` 读取 `localStorage` 的 `mp-theme` / `mp-mode` 并监听 `storage` 事件与父页面
      `mp-theme` `postMessage`，核心设置页切换后同源 iframe 内即时跟随；修改主题白名单时后端
      `internal/api/handlers.go` 的 `themeNames` 也要同步。
-- **主题 token 细节（0.5.1 后续优化）**：`--radius-sm` / `--radius` / `--radius-lg` 适度加大到
+- **主题 token 细节（0.5.1）**：`--radius-sm` / `--radius` / `--radius-lg` 适度加大到
   `10px` / `14px` / `18px`，新增 `--shadow-sm` / `--shadow-lg` 用于卡片与商城卡片的悬停层次；
   设置卡片与关于卡片增加边框过渡，页面留白略增。仍应只使用共享 token，不要写死圆角/阴影。
 - **官方插件页中英文双语（全部 10 个官方插件）**：

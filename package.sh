@@ -7,7 +7,7 @@
 # 用法:
 #   ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 #   ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
-#   ./package.sh --version 0.3.0              # 自定义版本号
+#   ./package.sh --version 0.5.1              # 自定义版本号
 #
 # 产物（dist/）:
 #   iotapanel-<版本>-linux-<amd64|arm64>.tar.gz        # 含 install.sh（一键安装）
@@ -26,7 +26,7 @@ VERSION=""
 TARGETS=""
 
 usage() {
-  echo "用法: ./package.sh [--targets linux-amd64,linux-arm64,windows-amd64,windows-arm64,darwin-amd64,darwin-arm64] [--version 0.3.0]"
+  echo "用法: ./package.sh [--targets linux-amd64,linux-arm64,windows-amd64,windows-arm64,darwin-amd64,darwin-arm64] [--version 0.5.1]"
 }
 
 # 解析命令行参数
@@ -43,7 +43,7 @@ done
 if [ -z "$VERSION" ]; then
   VERSION=$(grep -o 'Version = "[^"]*"' internal/config/config.go | head -1 | grep -o '"[^"]*"' | tr -d '"' || true)
 fi
-[ -z "$VERSION" ] && VERSION="0.3.0"
+[ -z "$VERSION" ] && VERSION="0.5.1"
 
 # 默认目标（全部平台；本机架构由 go env 判断，见文件末尾）
 if [ -z "$TARGETS" ]; then

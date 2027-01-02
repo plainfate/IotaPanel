@@ -6,9 +6,9 @@
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
 > 📌 本项目即 **MicroPanel** 的更名版：原名 MicroPanel（[github.com/plainfate/IotaPanel](https://github.com/plainfate/IotaPanel)），现更名为 **IotaPanel**，遵循 Apache-2.0 许可证。
-> 安装包随更名同步改为 `iotapanel-*`（新版本发布后下载链接生效）。
+> 安装包随更名同步改为 `iotapanel-*`。
 
-> 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md) · [M3 设计稿（0.4.0 插件生态）](docs/M3-design.md)
+> 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md) · [M3 设计稿（历史，0.4.0 插件生态）](docs/M3-design.md)
 
 > 🤖 **AI 辅助开发声明**：本项目在开发过程中使用了 AI 编程助手参与代码审查、缺陷修复、测试补齐与文档撰写，
 > 所有改动均经维护者审核与测试验证后合并。AI 生成的代码同样可能出错，生产环境部署前请自行审查与评估；
@@ -28,8 +28,8 @@
 - **插件页中英文双语**：全部 10 个官方插件页跟随设置页的「语言」切换中/英文（共享 `panel-plugin-i18n.js` 与 `mp-lang` 同步），代码块、命令预览与结果等支持点击复制并 toast 提示；插件 manifest 支持 `title_en` / `description_en` / `menus[].title_en`，侧边栏、插件中心、抽屉与初始化向导也会按语言显示英文插件名与描述。后端返回的动态文案（如 cron 的人话时间、部分错误/警告）仍可能保持中文。
 - **插件自由**：从 URL / GitHub Release 安装插件包（可选 SHA256 校验），或手动放入插件目录即装即用。
 - **官方插件中心**：「插件」页一键安装内嵌官方插件，已安装插件可显示版本与可更新版本并一键更新（保留保活设置与安装时间）。
-- **插件仓库**由@BCZZB维护https://iotapanel.plainfate.top/
-- **插件列表**(只做统计请自行审查安全性)由@plainfate列出https://github.com/plainfate/iotapanel-list
+
+> 注：社区插件仓库（`iotapanel.plainfate.top`）与插件列表中的插件仓库目前已不可用；官方插件请见本仓库 `plugins/` 与面板「插件中心」。
 
 > 资源占用、冷启动耗时等数据为 **linux/arm64 · Go 1.26** 实测值，不同平台/Go 版本会略有差异，仅供参考。
 > 感谢此项目的贡献者@bczzb@li63050a@vexify-coder@vexify-root
@@ -175,6 +175,7 @@ cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 > 三个新插件的完整流程——防火墙在 nft 后端新增规则、确认保持、手动回滚、超时自动回滚；数据库连真实 MariaDB 10.11
 > 做连接测试、只读查询、写模式库名确认、备份与恢复；Docker 拉镜像、建临时容器、按名字删除（对正在跑的业务容器发删除请求被拦住）。
 > 系统原有防火墙规则、SSH 连接与线上容器全程未受影响。
+> 当前 v0.5.1 也已在该环境部署运行。
 
 > ✨ **v0.5.1 更新亮点**：5 套主题 + 浅/深模式统一覆盖核心与全部官方插件页；「插件」页新增官方插件中心与一键更新；
 > 全部 10 个官方插件页支持中英文双语与人性化交互（点击复制、加载禁用/失败重试、移动端触控、终端 A-/A+ 字号等）；
@@ -184,7 +185,7 @@ cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 ### 4. 打包与发布（多平台）
 
 ```bash
-./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 darwin-amd64
+./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
 ./package.sh --version 0.5.1              # 自定义版本号
 ```
@@ -196,7 +197,9 @@ cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 | `iotapanel-<版本>-linux-amd64.tar.gz` | x86_64 Linux | 10 个官方插件 + install.sh |
 | `iotapanel-<版本>-linux-arm64.tar.gz` | ARM64 Linux | 10 个官方插件 + install.sh |
 | `iotapanel-<版本>-windows-amd64.tar.gz` | x64 Windows | 6 个插件（不含 `terminal` / `firewall` / `database` / `docker`） |
+| `iotapanel-<版本>-windows-arm64.tar.gz` | ARM64 Windows | 6 个插件（不含 `terminal` / `firewall` / `database` / `docker`） |
 | `iotapanel-<版本>-darwin-amd64.tar.gz` | x64 macOS | 7 个插件（不含 `firewall` / `database` / `docker`） |
+| `iotapanel-<版本>-darwin-arm64.tar.gz` | ARM64 macOS | 7 个插件（不含 `firewall` / `database` / `docker`） |
 
 > 安装方法见上文「3. 正式安装」；Windows / macOS 包不含 install.sh，解压后直接运行 `bin/panel(.exe)`，首次访问走 Web 初始化向导。
 
@@ -397,7 +400,7 @@ systemd 安装时 `start`/`stop`/`restart` 等价于 `systemctl {start,stop,rest
 
 ## 与主流面板的本质区别
 
-| 维度 | 主流面板 | iotapanel |
+| 维度 | 主流面板 | IotaPanel |
 |---|---|---|
 | 核心职责 | 集成所有功能 | 仅网关 + 进程调度 |
 | 安装位置 | 强制固定目录 | 安装时任意选择 |
@@ -426,11 +429,19 @@ internal/
       js/panel-theme.js    # 共享主题切换/iframe 跟随脚本
       js/panel-plugin-i18n.js  # 官方插件页共享中英字典与语言同步（mp-lang）
       js/panel-plugin-ui.js    # 官方插件页共享点击复制与 toast 提示
-plugins/                   # 官方插件源码
+plugins/                   # 官方插件源码（10 个）
   file-manager/            # Go：文件管理
   resource-monitor/        # Go：资源监控
+  terminal/                # Go：网页终端（Linux/macOS，xterm.js + PTY）
+  cron/                    # Go：定时任务
+  firewall/                # Go：防火墙
+  database/                # Go：数据库
+  docker/                  # Go：Docker
+  https-front/             # Go：HTTPS 反代
+  mcp-agent/               # Go：MCP Agent
   hello/                   # Go：极简保活示例（约 7MB）
-  terminal/                # Go：网页终端（Linux，xterm.js + PTY）
+docs/M3-design.md          # M3 插件生态历史设计稿
+scripts/                   # 辅助脚本
 ```
 （面板前端位于 internal/embed/web/，纯 HTML/CSS/JS，编译期内嵌进核心二进制；主题变量集中在 `css/panel-theme.css`，官方插件页统一引入 `css/panel-theme.css`、`js/panel-theme.js`、`js/panel-plugin-i18n.js` 与 `js/panel-plugin-ui.js`。）
 

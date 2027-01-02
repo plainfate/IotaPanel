@@ -5,7 +5,7 @@
 [![GitHub](https://img.shields.io/badge/GitHub-plainfate%2FIotaPanel-181717.svg?logo=github)](https://github.com/plainfate/IotaPanel)
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
-[Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md)
+[Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md) · [M3 design (historical, 0.4.0 plugin ecosystem)](docs/M3-design.md)
 
 > 🤖 **AI-assisted development disclosure**: parts of this project were built with the help of AI coding
 > assistants (code review, bug fixing, test coverage, documentation). Every change was reviewed and verified
@@ -94,10 +94,12 @@ or `127.0.0.1:8787` (loopback only). On an installed system, edit `LISTEN_ADDR` 
 > `journalctl -u iotapanel -n 50 | grep setup_token`. The file is mode `600` because it also
 > holds the session signing secret `JWT_SECRET`; `etc/`, `data/` and `logs/` are `700`.
 
-### 3. Install from a GitHub release (Linux)
+### 3. Install from a GitHub release
 
 Match the archive to the server CPU (`x86_64` → `linux-amd64`, `aarch64`/`arm64` →
 `linux-arm64`); the panel does not detect the architecture for you.
+
+For Linux:
 
 ```bash
 curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-amd64.tar.gz
@@ -109,7 +111,19 @@ cd iotapanel-0.5.1-linux-amd64 && bash install.sh -d /data/panel --port 8787
 check to catch a wrong architecture or a corrupt download. Flags: `-d/--dir` (default
 `/data/panel`), `-p/--port`, `--no-systemd`, `--url`, `--sha256`. Upgrading replaces `bin/panel`
 only; `.env`, `panel.json` and the plugin directories are untouched. Windows and macOS archives
-ship no `install.sh`: extract and run `bin/panel.exe` / `bin/panel`.
+ship no `install.sh`; extract and run `bin/panel.exe` / `bin/panel`:
+
+```bash
+# Windows x64
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-windows-amd64.tar.gz
+tar xzf iotapanel-0.5.1-windows-amd64.tar.gz   # or "Extract All"
+cd iotapanel-0.5.1-windows-amd64 && bin\panel.exe
+
+# macOS x64
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-darwin-amd64.tar.gz
+tar xzf iotapanel-0.5.1-darwin-amd64.tar.gz
+cd iotapanel-0.5.1-darwin-amd64 && bin/panel
+```
 
 ### 4. Package for several platforms
 
@@ -121,6 +135,45 @@ ship no `install.sh`: extract and run `bin/panel.exe` / `bin/panel`.
 
 Artifacts land in `dist/` with a `.sha256` file. Linux archives embed all 10 official plugins,
 macOS 7 and Windows 6 (see [Platform support](#platform-support)).
+
+| Archive | Platform | Contents |
+|---|---|---|
+| `iotapanel-<version>-linux-amd64.tar.gz` | x86_64 Linux | 10 official plugins + `install.sh` |
+| `iotapanel-<version>-linux-arm64.tar.gz` | ARM64 Linux | 10 official plugins + `install.sh` |
+| `iotapanel-<version>-windows-amd64.tar.gz` | x64 Windows | 6 plugins (without `terminal` / `firewall` / `database` / `docker`) |
+| `iotapanel-<version>-windows-arm64.tar.gz` | ARM64 Windows | 6 plugins (without `terminal` / `firewall` / `database` / `docker`) |
+| `iotapanel-<version>-darwin-amd64.tar.gz` | x64 macOS | 7 plugins (without `firewall` / `database` / `docker`) |
+| `iotapanel-<version>-darwin-arm64.tar.gz` | ARM64 macOS | 7 plugins (without `firewall` / `database` / `docker`) |
+
+Windows and macOS archives ship no `install.sh`; extract and run `bin/panel(.exe)`; the first visit opens the web setup wizard.
+
+### 5. Daily use
+
+1. Open the panel in a browser. The first visit opens the setup wizard (admin account + choose starter plugins).
+2. Click a plugin in the sidebar. The first click cold-starts it in about 1–2 seconds and embeds it in the main area.
+3. Open a plugin's details (the gear next to its sidebar name) to toggle keepalive, start/stop/restart, view logs, or uninstall it.
+4. The **Plugins** page can install/update embedded official plugins from the **official plugin center**, or install a plugin package from a URL / GitHub Release (paste the URL, optional SHA256 verification). Dropping a directory into `plugins/` also registers it.
+5. The settings page adjusts the idle timeout (default 5 minutes), switches between the five themes and light/dark appearance, switches the UI language (official plugin pages follow it), and shows the `port-map.json` mapping.
+
+### 6. Enable HTTPS (optional, built-in https-front plugin)
+
+The built-in **https-front** plugin terminates TLS and proxies back to the panel. It supports three certificate modes: self-signed (works out of the box), an existing certificate, or Let's Encrypt ACME automatic issuance/renewal.
+
+```bash
+# 1. Make the panel listen on loopback only and trust the proxy (edit <install dir>/etc/.env, then restart)
+LISTEN_ADDR=127.0.0.1:8787
+PANEL_TRUST_PROXY=1
+
+# 2. Start the HTTPS gateway from the Plugins page (keepalive by default); first run creates
+#    <install dir>/etc/https-front/config.yaml
+
+# 3. Pick a certificate mode in that file:
+#    - selfsigned (default): works immediately; the browser shows a certificate warning
+#    - cert: set cert_file/key_file to use an existing certificate (e.g. certbot)
+#    - acme: set domain/email to obtain/renew a Let's Encrypt certificate (port 80 inbound required)
+
+# 4. Open https://<server>:8443 (or the configured port)
+```
 
 ## Directory layout
 
@@ -236,6 +289,25 @@ a whitelisted set of environment variables, so `JWT_SECRET` never reaches them.
 > so a plugin has the panel's privileges — **process isolation is not a security sandbox**.
 > Install only plugins you trust and check the SHA256 of anything fetched from a URL.
 
+### Third-party plugin distribution (drop-in install)
+
+A third-party plugin is one directory plus `manifest.yaml`; the entry point can be any executable or script:
+
+```text
+my-plugin/
+├── manifest.yaml     # metadata (name must match the directory name)
+├── bin/my-plugin     # executable entry point (any language)
+└── web/              # optional plugin frontend
+```
+
+Three ways to distribute it:
+
+1. **Drop-in install**: copy the directory into `/data/panel/plugins/<name>/`, restart the panel, and the menu appears. Example: `scp -r my-plugin root@server:/data/panel/plugins/`.
+2. **Offline archive**: `tar czf my-plugin.tar.gz my-plugin/` and have users extract it into the plugin directory.
+3. **URL / GitHub**: publish the `.tar.gz` at any URL (including a GitHub Release asset); users paste the URL on the Plugins page (optional SHA256).
+
+> The core only allocates a port, starts the process and reverse-proxies it; it does not care what language the plugin is written in. For local debugging, run `PLUGIN_PORT=19000 PANEL_HOME=/data/panel ./bin/my-plugin` inside the plugin directory.
+
 ## CLI commands
 
 After `install.sh`, a `panel` command is linked into `/usr/local/bin`; from a source checkout use
@@ -315,9 +387,97 @@ platform capabilities:
 > opens, nothing fails silently. Release packages embed a per-platform subset: **Linux 10 plugins,
 > macOS 7** (without firewall / database / docker) and **Windows 6** (also without `terminal`).
 
+## How it differs from mainstream panels
+
+| Dimension | Mainstream panels | IotaPanel |
+|---|---|---|
+| Core responsibility | Integrated features | Gateway + process scheduler only |
+| Install location | Fixed directory | Any directory at install time |
+| Resource model | Services resident with the panel | Cold start on demand; idle exit |
+| Plugin language | Usually Python/PHP only | Any language |
+| Crash isolation | A plugin may take down the panel | Separate processes; the core is unaffected |
+| Extension | Limited official plugins | Free plugins (URL/GitHub/manual directory) |
+| Upgrade cost | Overwrite install; configuration may be lost | Replace `bin/panel` only |
+
+## Project structure
+
+```text
+cmd/panel/                 # core entry point
+internal/
+  config/                  # .env and runtime configuration
+  db/                      # lightweight JSON store (users/plugins/sessions/settings)
+  auth/                    # PBKDF2 + session cookie
+  plugins/                 # plugin manager (lifecycle + install/uninstall)
+  gateway/                 # reverse proxy gateway
+  api/                     # REST API and page routes
+  embed/                   # embedded frontend + official plugin bundles (generated by build.sh)
+    web/
+      css/panel-theme.css  # shared theme tokens (5 themes × light/dark)
+      js/panel-theme.js    # theme switching / iframe following
+      js/panel-plugin-i18n.js  # shared zh/en dictionary and language sync (mp-lang)
+      js/panel-plugin-ui.js    # shared click-to-copy and toast helpers
+plugins/                   # official plugin sources (10)
+  file-manager/            # Go: file management
+  resource-monitor/        # Go: resource monitoring
+  terminal/                # Go: web terminal (Linux/macOS, xterm.js + PTY)
+  cron/                    # Go: scheduled tasks
+  firewall/                # Go: firewall
+  database/                # Go: database
+  docker/                  # Go: Docker
+  https-front/             # Go: HTTPS reverse proxy
+  mcp-agent/               # Go: MCP agent
+  hello/                   # Go: minimal keepalive example (~7 MB)
+docs/M3-design.md          # historical M3 plugin ecosystem design (0.4.0)
+scripts/                   # helper scripts
+```
+
+The panel frontend lives in `internal/embed/web/` and is plain HTML/CSS/JS embedded at build time; theme variables are centralized in `css/panel-theme.css`, and official plugin pages include `css/panel-theme.css`, `js/panel-theme.js`, `js/panel-plugin-i18n.js`, and `js/panel-plugin-ui.js`.
+
+## Roadmap
+
+- [x] M1 microkernel: authentication, gateway, process management, setup wizard
+- [x] M2 plugin system: manifest, lazy start, idle exit, keepalive, URL install
+- [x] M3 official plugin ecosystem: cron, firewall, database, docker and other official plugins (10 total; shipped in 0.5.0, official plugin center and one-click updates in 0.5.1)
+- [ ] M4 plugin distribution: remote repository index, plugin signing (URL/GitHub install + SHA256 today)
+- [ ] M5 security hardening: CSRF protection, plugin permission declarations, audit logs
+
 ## License
 
 Released under the **Apache License 2.0** (SPDX: `Apache-2.0`). Use, modification, copying and
 redistribution — including commercially — are permitted provided the copyright notice and a copy of
 the licence are retained; the software is provided "as is", without warranty of any kind. See
 [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## MCP Agent tutorial (Cherry Studio)
+
+The built-in mcp-agent plugin lets AI clients read and control the panel over MCP.
+
+### Panel-side setup
+
+1. Start **MCP Agent** on the Plugins page (keepalive by default).
+2. Open **MCP Agent** in the sidebar and copy the **access token**.
+3. (Optional, for write operations) Edit `<install dir>/etc/mcp-agent/config.yaml`, set `admin_password` (the admin password), and restart the plugin; `allow_shell` is off by default for safety.
+
+### Cherry Studio configuration
+
+1. **Settings → MCP Servers → Add**
+2. Fill in:
+   - Name: `iotapanel`
+   - Type: **HTTP** (if your version only offers SSE, upgrade Cherry Studio or report it)
+   - URL: `http://<server-ip>:8787/p/mcp-agent/mcp`
+   - Headers: `{"Authorization": "Bearer <access-token>"}`
+3. Save, then create a new chat and select the MCP server (or enable it in the chat, depending on your Cherry Studio version).
+4. Example prompts: "Show server status", "List installed plugins", "Restart the hello plugin".
+
+> Note: MCP write operations use an **API session** (since v0.3.16) and do not sign out the admin's browser session; `admin_password` is stored only in the server-side config file and is masked by the config API.
+> ⚠️ Security: mcp-agent declares `auth: none` (the `/mcp` endpoint bypasses panel login and is protected only by the Bearer token). A third-party plugin that also declares `auth: none` exposes that endpoint directly to the network — use it only when the plugin has strong authentication of its own.
+
+### Verify (after upgrading)
+
+```bash
+curl -X POST http://<server-ip>:8787/p/mcp-agent/mcp \
+  -H "Authorization: Bearer <token>" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+A response containing six tools means it is working; if it returns `未登录` (not signed in), the panel is still an old version.
