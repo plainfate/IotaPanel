@@ -11,6 +11,8 @@
 - 移除 README 中已失效的社区插件仓库/插件列表入口，并注明当前官方插件位置。
 - 添加 `.github/CODEOWNERS`，PR 合并到 `main` 需维护者审核。
 - 同步补全 `README.en.md` 的安装/打包、日常使用、HTTPS、对比、项目结构、路线图与 MCP Agent 教程；更新 `package.sh` 版本示例和 README 打包表。
+- 补全 `DEVELOPMENT.md`：新增官方插件中心与内嵌更新、贡献与 PR 流程、MCP Agent 开发、性能与资源基线章节；修正打包/发布数字与 Go 版本说明。
+- 新增 `CONTRIBUTING.md` / `CONTRIBUTING.en.md` 与 `DEVELOPMENT.en.md`；同步 `README.md` / `README.en.md` 的文档链接。
 
 ## [0.5.1] - 2027-01-01
 

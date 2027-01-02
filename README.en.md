@@ -5,12 +5,12 @@
 [![GitHub](https://img.shields.io/badge/GitHub-plainfate%2FIotaPanel-181717.svg?logo=github)](https://github.com/plainfate/IotaPanel)
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
 
-[Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.md) · [M3 design (historical, 0.4.0 plugin ecosystem)](docs/M3-design.md)
+[Chinese](README.md) · [Changelog](CHANGELOG.md) · [Development](DEVELOPMENT.en.md) · [Contributing](CONTRIBUTING.en.md) · [M3 design (historical, 0.4.0 plugin ecosystem)](docs/M3-design.md)
 
 > 🤖 **AI-assisted development disclosure**: parts of this project were built with the help of AI coding
 > assistants (code review, bug fixing, test coverage, documentation). Every change was reviewed and verified
 > by the maintainer before merging. AI-generated code can still be wrong — review it yourself before running
-> it in production. See [DEVELOPMENT.md §8](DEVELOPMENT.md#8-关于-ai-辅助开发重要声明) for the exact scope.
+> it in production. See [DEVELOPMENT.en.md §12](DEVELOPMENT.en.md#12-ai-assisted-development-important-disclosure) for the exact scope.
 
 > Current release: **v0.5.1** · building from source requires **Go 1.25+** · License: **Apache-2.0**
 
@@ -228,7 +228,7 @@ PANEL_TRUST_PROXY=1
 ## Writing a plugin
 
 Every plugin is one directory with a `manifest.yaml`. The full walkthrough is in
-[DEVELOPMENT.md](DEVELOPMENT.md).
+[DEVELOPMENT.en.md](DEVELOPMENT.en.md).
 
 ```yaml
 name: my-plugin           # unique id, must match the directory name

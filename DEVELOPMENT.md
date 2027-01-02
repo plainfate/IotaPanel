@@ -5,6 +5,8 @@
 > 若你只是想安装/使用面板，看 [README.md](README.md) 即可；本文假设你打算**改代码或写插件**。
 >
 > 📌 本项目即 **MicroPanel** 的更名版：原名 MicroPanel（[github.com/plainfate/IotaPanel](https://github.com/plainfate/IotaPanel)），现更名为 **IotaPanel**，遵循 Apache-2.0 许可证。
+>
+> 🌐 English version: [DEVELOPMENT.en.md](DEVELOPMENT.en.md) · 贡献指南: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
 
@@ -17,7 +19,13 @@
 5. [插件开发（保姆级教程）](#5-插件开发保姆级教程)
 6. [核心开发指南（改框架）](#6-核心开发指南改框架)
 7. [常见问题 FAQ](#7-常见问题-faq)
-8. [关于 AI 辅助开发（重要声明）](#8-关于-ai-辅助开发重要声明)
+8. [官方插件中心与内嵌插件更新](#8-官方插件中心与内嵌插件更新)
+9. [贡献与 PR 流程](#9-贡献与-pr-流程)
+10. [MCP Agent 开发](#10-mcp-agent-开发)
+11. [性能与资源基线](#11-性能与资源基线)
+12. [关于 AI 辅助开发（重要声明）](#12-关于-ai-辅助开发重要声明)
+
+附录：[官方插件清单](#附录官方插件清单)
 
 > 文档对应版本：**v0.5.1**。若你手上的代码与文中描述不符，以 `CHANGELOG.md` 与代码为准（本文件也会随之更新）。
 
@@ -27,7 +35,7 @@
 
 | 依赖 | 版本 | 说明 |
 |---|---|---|
-| Go | **1.25+** | `go.mod` 声明 `go 1.25.0`；本仓库实测于 go1.26.7。低于 1.25 编译不过 |
+| Go | **1.25+** | `go.mod` 声明 `go 1.25.0`；本仓库实测于 go1.26.7，当前开发机为 go1.27.5。低于 1.25 编译不过 |
 | gzip | 任意 | `build.sh` 压缩内嵌插件用（一般系统自带） |
 | bash | 任意 | `build.sh` / `package.sh` / `scripts/e2e-plugins.sh` 都是 bash 脚本；**Windows 上需要 Git Bash**，`cmd`/PowerShell 无法直接执行 |
 | git / curl | 任意 | 版本管理与下载依赖 |
@@ -734,8 +742,8 @@ curl -b <cookie> http://127.0.0.1:8787/api/hello
 | 目标 | 内嵌插件 | 产物 |
 |---|---|---|
 | linux-amd64 / linux-arm64 | 10 个官方插件全含 | `dist/iotapanel-<v>-linux-<arch>.tar.gz` + `.sha256`，含 `install.sh` |
-| darwin-amd64 | 7 个（不含 firewall / database / docker） | 同上（无 `install.sh`） |
-| windows-amd64 | 6 个（不含 `terminal` / firewall / database / docker） | 同上（无 `install.sh`） |
+| darwin-amd64 / darwin-arm64 | 7 个（不含 firewall / database / docker） | 同上（无 `install.sh`） |
+| windows-amd64 / windows-arm64 | 6 个（不含 `terminal` / firewall / database / docker） | 同上（无 `install.sh`） |
 
 两个容易踩的点：
 
@@ -783,17 +791,17 @@ go test -tags e2e -count=1 -v ./internal/e2e/  # 端到端：真编译、真起�
 1. **升版本号**：`internal/config/config.go` 的 `Version`；同步 `README.md` / `README.en.md` 里的下载链接与
    `CHANGELOG.md` 顶部新增一节（写清「修复 / 变更 / 已知未做」）。
 2. **自测**：`./build.sh && go vet ./... && go test ./... && go test -tags e2e ./internal/e2e/`。
-3. **打包**：`./package.sh`（产物在 `dist/`，含 4 个 tar.gz + 4 个 `.sha256`）。
+3. **打包**：`./package.sh`（产物在 `dist/`，含 6 个 tar.gz + 6 个 `.sha256`，共 12 个文件）。
 4. **打 tag + 推送**：
 
 ```bash
 git add -A && git commit -m "fix(scope): ..."
 git push origin main
-git tag -a v0.3.x -m "一句话说明本版重点"
-git push origin v0.3.x
+git tag -a v0.5.x -m "一句话说明本版重点"
+git push origin v0.5.x
 ```
 
-5. **发 Release**：把 `dist/` 下 8 个文件全部作为资产上传。
+5. **发 Release**：把 `dist/` 下 12 个文件全部作为资产上传。
    GitHub **不允许同名资产重复上传**——如果要替换已经发布过的资产，必须先删旧资产再传（API：
    `DELETE /repos/{owner}/{repo}/releases/assets/{id}`，上传走 `uploads.github.com/.../assets?name=...`）。
 6. 发布完**及时撤销**用过的 GitHub 令牌。
@@ -869,7 +877,148 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 
 ---
 
-## 8. 关于 AI 辅助开发（重要声明）
+## 8. 官方插件中心与内嵌插件更新
+
+官方插件不是运行时从网络下载的，而是**构建期内嵌**进核心二进制：`plugins/<name>/` 源码 → `./build.sh` 编译并 gzip → `internal/embed/plugins/<name>/` → `go:embed` 进 `bin/panel`。
+
+### 8.1 构建期：插件如何被内嵌
+
+- `build.sh` 默认编译全部 10 个官方插件；可用 `PLUGINS="hello mcp-agent"` 只编子集（Windows 目标由 `package.sh` 显式传入）。
+- 每个插件执行 `go build -trimpath -ldflags="-s -w"` → `gzip -9`，只保留 `.gz` 与 `manifest.yaml`；Windows 目标会把 manifest 的 `command` 改写为 `bin/<name>.exe`。
+- `package.sh` 的 `plugin_list()` 按平台裁剪：
+  - Linux：10 个全含；
+  - macOS：7 个（不含 `firewall` / `database` / `docker`）；
+  - Windows：6 个（再排除 `terminal`）。
+- 新增官方插件时：
+  1. 在 `plugins/<name>/` 放 `manifest.yaml`、源码和 `web/`（如有）；
+  2. 把插件名加入 `build.sh` 的默认 `PLUGINS`，以及 `package.sh` 的 `plugin_list()` 中对应平台列表；
+  3. `./build.sh` 后确认 `internal/embed/plugins/<name>/` 下生成了 `.gz` 和 manifest；
+  4. `./package.sh` 确认各平台包内插件集正确；
+  5. 更新 `README.md`、`README.en.md`、本文件附录与 `CHANGELOG.md`。
+- `internal/embed/plugins/.keep` 是被 Git 跟踪的占位文件，保证干净 clone 上 `go:embed all:plugins` 有内容；清理内嵌目录时要重建它。
+
+### 8.2 运行时：官方插件中心 API
+
+- `GET /api/store`：列出内嵌官方插件目录；每项包含 `installed_version` 与 `update_available`（内嵌版本高于已安装版本时为 true）。初始化向导阶段也可用。
+- `POST /api/store/{name}/install`：从内嵌目录一键安装/更新；更新时保留保活设置与安装时间，运行中的插件先停后启。
+- `POST /api/store/install-url`：从 URL 安装外部 `.tar.gz`（可选 SHA256）；解包到临时目录、校验、原子替换，失败回滚。
+- 相关代码：`internal/api/store.go`（URL 安装）、`internal/api/handlers.go`（内嵌安装/更新）、`internal/plugins/install.go`（目录项与版本字段）。
+- 修改内嵌插件版本后，用户无需手工替换文件：插件页会显示可更新版本，点击更新即可。
+- 不要手改 `internal/embed/plugins/`（构建产物，gitignore）；需要改插件时改 `plugins/<name>/` 源码后重新 `./build.sh`。
+
+---
+
+## 9. 贡献与 PR 流程
+
+### 9.1 分支与审核规则
+
+- `main` 受仓库规则集 `test` 保护：禁止删除、禁止强推、要求 PR。
+- PR 合并需要 **1 个 approval**，并需要 **code owner review**；`.github/CODEOWNERS` 把 `*` 指向 `@plainfate`，因此 PR 需要维护者批准。
+- 维护者 `plainfate` 拥有规则集 bypass，可直接推 `main`；其他有写权限的协作者和外部贡献者必须走 PR。
+- 允许的合并方式：merge / squash / rebase；新 push 会使旧 approval 失效。
+- 完整贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，英文版见 [CONTRIBUTING.en.md](CONTRIBUTING.en.md)。
+
+### 9.2 推荐流程
+
+1. 从 `main` 拉分支：`git switch -c fix/xxx`。
+2. 修改代码/文档，保持改动聚焦。
+3. 本地验证：
+   ```bash
+   gofmt -l .            # 应无输出
+   go vet ./...
+   go test ./...
+   ./build.sh
+   ```
+   可选：`go test -tags e2e ./internal/e2e/`、`./scripts/e2e-plugins.sh`、Playwright UI 回归。
+4. 提交：`git add -A && git commit -m "fix(scope): ..."`。
+5. 推送分支并开 PR；写清改了什么、为什么、怎么验证、影响平台。
+6. 等待维护者 review；按意见修改并重新跑测试。
+7. 合并后删除临时分支（`git push origin --delete <branch>`）。
+
+### 9.3 约定
+
+- 许可证：Apache-2.0；提交即表示同意以该许可证发布。
+- 不要提交密钥、令牌、`dist/`、`bin/`、`internal/embed/plugins/` 构建产物（`.keep` 除外）。
+- 安全漏洞不要开公开 issue；使用 GitHub 仓库的 **Security → Report a vulnerability** 私下报告（界面不可用时直接联系维护者）。
+- 用户可见的改动请同步 `CHANGELOG.md`；文档改动请同步中文/英文版本。
+
+---
+
+## 10. MCP Agent 开发
+
+`plugins/mcp-agent` 是一个常驻（`keepalive: true`）的 MCP 服务器插件，让 AI 客户端通过 MCP Streamable HTTP 读取/控制面板。
+
+### 10.1 协议与端点
+
+- 入口：`POST /p/mcp-agent/mcp`，经面板网关转发到插件的 `POST /mcp`。
+- 协议：JSON-RPC 2.0 over HTTP；当前 `protocolVersion` 为 `2024-11-05`。
+- 鉴权：`Authorization: Bearer <token>`；令牌保存在 `<PANEL_HOME>/etc/mcp-agent/token`（`0600`，首次启动生成，只在插件配置页显示，不写日志）。
+- 插件 manifest 声明 `auth: none`：`/mcp` 绕过面板登录，只靠 Bearer 令牌；核心 `noAuthPlugins` 白名单目前只放行 `mcp-agent`。
+- 配置页与 `GET/POST /api/config` 额外要求本机回环（`requireLoopback`），因为它们会回显令牌/凭据。
+- `/mcp` 只接受 POST；`GET /mcp` 不会被配置页路由吞掉（配置页用 `GET /{$}` 精确匹配）。
+
+### 10.2 工具与配置
+
+`tools/list` 当前返回 6 个工具：
+
+| 工具 | 作用 | 开关/备注 |
+|---|---|---|
+| `get_status` | 面板总体状态：管理员、插件数、运行中插件、监听配置 | 只读；`enable_read` |
+| `list_plugins` | 列出已安装插件（名称/标题/版本/是否运行） | 只读；`enable_read` |
+| `get_logs` | 读取核心日志末尾（`lines`，默认 80） | 只读；`enable_read` |
+| `get_metrics` | CPU 负载、内存、磁盘、进程数 | 只读；`enable_read` |
+| `plugin_action` | 启停/重启/保活：`action=start / stop / restart / keepalive` | 写；`enable_write`；需要 `admin_password` |
+| `run_command` | 执行 shell 命令 | 默认关闭；`allow_shell: true` 才开放，高危 |
+
+- 配置文件：`<PANEL_HOME>/etc/mcp-agent/config.yaml`。字段：`panel_addr`、`admin_user`、`admin_password`（首次保存后迁移为 `admin_password_enc`，AES-256-GCM，密钥来自 `JWT_SECRET`）、`enable_read`、`enable_write`、`allow_shell`。
+- 写操作通过面板 API 登录，使用 **API 会话**，不会踢掉管理员网页会话；只读工具默认开启。
+- 令牌/密码不要写进日志或提交到仓库；插件日志只记录令牌文件路径，不打印令牌值。
+
+### 10.3 开发与测试
+
+- 代码：`plugins/mcp-agent/main.go`；测试：`plugins/mcp-agent/main_test.go`（令牌校验、`tools/list`、回环限制、超时、进程树等）。
+- 单元测试：
+  ```bash
+  go test ./plugins/mcp-agent
+  ```
+- 手动自检（先启动插件并从配置页复制令牌）：
+  ```bash
+  curl -X POST http://127.0.0.1:8787/p/mcp-agent/mcp \
+    -H "Authorization: Bearer <token>" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+  ```
+  应返回 6 个工具。
+- 新增工具：在 `toolDefs()` 注册名称/描述/inputSchema，在 `callTool()` 增加分发；写操作要明确配置开关与鉴权；补单测。
+- 安全：`auth: none` 只应由自带强鉴权的插件声明；第三方插件声明 `auth: none` 不会自动进入核心白名单。公网部署必须 HTTPS。
+
+---
+
+## 11. 性能与资源基线
+
+### 11.1 参考值
+
+README 中的参考值（linux/arm64，Go 1.26 实测；不同平台、Go 版本与插件集会有差异）：
+
+| 指标 | 参考值 | 说明 |
+|---|---|---|
+| 核心空闲常驻内存 | ~8MB | 仅核心进程，插件未启动 |
+| 核心二进制 | ~18MB | 含内嵌前端与官方插件包 |
+| 插件首次冷启动 | ~1–2s | 首次点击菜单/请求插件；受插件与主机影响 |
+| 空闲退出 | 默认 5 分钟 | `IDLE_TIMEOUT` 可调；保活插件不退出 |
+
+### 11.2 如何测量
+
+- 核心 RSS：`ps -o pid,rss,cmd -p $(pgrep -x panel)`（RSS 单位 KB），或读 `/proc/$(pgrep -x panel)/status` 的 `VmRSS`。
+- 二进制大小：`ls -lh bin/panel`。
+- 冷启动：在已登录浏览器中打开插件菜单，或用带登录会话的请求访问 `/p/<插件>/`；首次请求包含拉起时间，第二次为已就绪时间。需要脚本化时，可用浏览器 Performance 面板或带 cookie 的 `curl` 计时；未登录请求不会拉起插件。
+- 插件 RSS：`ps -o pid,rss,cmd -p $(pgrep -f 'plugins/.*/bin/')`，或从 `<PANEL_HOME>/etc/port-map.json` 取 PID 后测量。
+- 空闲退出：设 `IDLE_TIMEOUT=10s`，请求插件后等待 >10s，确认插件进程消失；保活插件不会退出。
+- 记录平台/架构、Go 版本、启用的插件、是否首次请求、是否缓存/磁盘状态；多次取中位数。
+- 当前仓库没有内置 Go benchmark / pprof 端点；如需 CPU/内存剖析，可在开发分支临时加 `net/http/pprof` 或对核心/插件写 benchmark，再单独提交 PR。
+
+---
+
+## 12. 关于 AI 辅助开发（重要声明）
 
 本项目在开发过程中**使用了 AI 编程助手协助**，并已在维护者审核下合并。具体范围与边界如下：
 
@@ -897,7 +1046,9 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 
 ---
 
-## 附录：官方插件清单（现成参考实现）
+## 附录：官方插件清单
+
+下面是官方插件的现成参考实现，适合作为写新插件的模板。
 
 | 插件 | 语言 | 亮点（值得抄的部分） |
 |---|---|---|
