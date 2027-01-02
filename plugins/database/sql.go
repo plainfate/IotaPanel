@@ -201,72 +201,77 @@ func authorizeQuery(p sqlPlan, mode, targetDB, confirmDB string) (string, error)
 // 只把第一条语句喂给 mysql 的 stdin，是「只执行第一条」最硬的保证：
 // 分号后面的内容根本没有进入子进程，不存在「解析器看漏了」这种可能。
 func firstStatement(sql string) (string, bool) {
-	inSingle, inDouble, inBacktick := false, false, false
 	for i := 0; i < len(sql); i++ {
-		c := sql[i]
-		switch {
-		case inSingle:
-			if c == '\\' {
-				i++
-			} else if c == '\'' {
-				if i+1 < len(sql) && sql[i+1] == '\'' {
-					i++
-				} else {
-					inSingle = false
-				}
+		switch sql[i] {
+		case '\'':
+			i = scanQuoted(sql, i+1, '\'', true)
+		case '"':
+			i = scanQuoted(sql, i+1, '"', true)
+		case '`':
+			i = scanQuoted(sql, i+1, '`', false)
+		case '#':
+			i = skipLineComment(sql, i)
+		case '-':
+			// MySQL 的 -- 注释要求后面跟空白，否则是减号（SELECT 1--1 合法）
+			if isDashComment(sql, i) {
+				i = skipLineComment(sql, i)
 			}
-		case inDouble:
-			if c == '\\' {
-				i++
-			} else if c == '"' {
-				if i+1 < len(sql) && sql[i+1] == '"' {
-					i++
-				} else {
-					inDouble = false
+		case '/':
+			if i+1 < len(sql) && sql[i+1] == '*' {
+				end, closed := skipBlockComment(sql, i)
+				if !closed {
+					// 注释没闭合：整段当一条，后面自然由关键字判定拦住
+					return sql, false
 				}
+				i = end
 			}
-		case inBacktick:
-			if c == '`' {
-				if i+1 < len(sql) && sql[i+1] == '`' {
-					i++
-				} else {
-					inBacktick = false
-				}
-			}
-		default:
-			switch c {
-			case '\'':
-				inSingle = true
-			case '"':
-				inDouble = true
-			case '`':
-				inBacktick = true
-			case '#':
-				for i < len(sql) && sql[i] != '\n' {
-					i++
-				}
-			case '-':
-				// MySQL 的 -- 注释要求后面跟空白，否则是减号（SELECT 1--1 合法）
-				if i+1 < len(sql) && sql[i+1] == '-' && (i+2 >= len(sql) || isSpaceByte(sql[i+2])) {
-					for i < len(sql) && sql[i] != '\n' {
-						i++
-					}
-				}
-			case '/':
-				if i+1 < len(sql) && sql[i+1] == '*' {
-					j := strings.Index(sql[i+2:], "*/")
-					if j < 0 {
-						// 注释没闭合：整段当一条，后面自然由关键字判定拦住
-						return sql, false
-					}
-					i += 2 + j + 1
-				}
-			case ';':
-				return sql[:i], hasSQLContent(sql[i+1:])
-			}
+		case ';':
+			return sql[:i], hasSQLContent(sql[i+1:])
 		}
 	}
 	return sql, false
+}
+
+// scanQuoted 从引号内部（start）开始扫描，返回闭合引号的下标；未闭合返回 len(s)。
+// backslash 为 true 时支持反斜杠转义（单/双引号），否则只支持双写转义（反引号）。
+func scanQuoted(s string, start int, quote byte, backslash bool) int {
+	for i := start; i < len(s); i++ {
+		if backslash && s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] != quote {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == quote {
+			i++
+			continue
+		}
+		return i
+	}
+	return len(s)
+}
+
+// skipLineComment 从行注释起点 i 开始，返回换行符下标；没有换行返回 len(s)。
+func skipLineComment(s string, i int) int {
+	if j := strings.IndexByte(s[i:], '\n'); j >= 0 {
+		return i + j
+	}
+	return len(s)
+}
+
+// isDashComment 判断 i 处的 -- 是否是 MySQL 行注释：-- 后必须跟空白或行尾。
+func isDashComment(s string, i int) bool {
+	return i+1 < len(s) && s[i+1] == '-' && (i+2 >= len(s) || isSpaceByte(s[i+2]))
+}
+
+// skipBlockComment 从 /* 的起点 i 开始，返回闭合 */ 中 / 的下标；未闭合返回 false。
+func skipBlockComment(s string, i int) (int, bool) {
+	j := strings.Index(s[i+2:], "*/")
+	if j < 0 {
+		return 0, false
+	}
+	return i + 2 + j + 1, true
 }
 
 func isSpaceByte(c byte) bool {
