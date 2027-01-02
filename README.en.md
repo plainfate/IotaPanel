@@ -12,7 +12,7 @@
 > by the maintainer before merging. AI-generated code can still be wrong — review it yourself before running
 > it in production. See [DEVELOPMENT.en.md §12](DEVELOPMENT.en.md#12-ai-assisted-development-important-disclosure) for the exact scope.
 
-> Current release: **v0.5.1** · building from source requires **Go 1.25+** · License: **Apache-2.0**
+> Current release: **v0.5.1.1** · building from source requires **Go 1.25+** · License: **Apache-2.0**
 
 ## What it is
 
@@ -47,6 +47,8 @@ Chinese.
 **Official plugin center**: the Plugins page installs bundled official plugins in one click and
 shows installed/updateable versions with one-click updates (keeping keepalive settings and install
 time; running plugins are stopped before the update and restarted afterwards).
+
+> 🔧 **v0.5.1.1 highlights**: internal refactor and reliability fixes — plugin install/update rollback, corrupted-config protection, explicit handling of setup/login/settings failures, a single MCP tool registry with a unified version, SQL parser tests, shared frontend helpers, and long-file splits; UI and behavior are unchanged. See [CHANGELOG.md](CHANGELOG.md).
 
 > ✨ **v0.5.1 highlights**: five themes + light/dark mode across the core and every official plugin
 > page; official plugin center with one-click updates; bilingual, more polished plugin UIs (click to
@@ -102,9 +104,9 @@ Match the archive to the server CPU (`x86_64` → `linux-amd64`, `aarch64`/`arm6
 For Linux:
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-amd64.tar.gz
-tar xzf iotapanel-0.5.1-linux-amd64.tar.gz
-cd iotapanel-0.5.1-linux-amd64 && bash install.sh -d /data/panel --port 8787
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-linux-amd64.tar.gz
+tar xzf iotapanel-0.5.1.1-linux-amd64.tar.gz
+cd iotapanel-0.5.1.1-linux-amd64 && bash install.sh -d /data/panel --port 8787
 ```
 
 `install.sh` verifies the published `.sha256` when available and runs the binary's `-version`
@@ -115,14 +117,14 @@ ship no `install.sh`; extract and run `bin/panel.exe` / `bin/panel`:
 
 ```bash
 # Windows x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-windows-amd64.tar.gz
-tar xzf iotapanel-0.5.1-windows-amd64.tar.gz   # or "Extract All"
-cd iotapanel-0.5.1-windows-amd64 && bin\panel.exe
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-windows-amd64.tar.gz
+tar xzf iotapanel-0.5.1.1-windows-amd64.tar.gz   # or "Extract All"
+cd iotapanel-0.5.1.1-windows-amd64 && bin\panel.exe
 
 # macOS x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-darwin-amd64.tar.gz
-tar xzf iotapanel-0.5.1-darwin-amd64.tar.gz
-cd iotapanel-0.5.1-darwin-amd64 && bin/panel
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-darwin-amd64.tar.gz
+tar xzf iotapanel-0.5.1.1-darwin-amd64.tar.gz
+cd iotapanel-0.5.1.1-darwin-amd64 && bin/panel
 ```
 
 ### 4. Package for several platforms
@@ -130,7 +132,7 @@ cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 ```bash
 ./package.sh                                     # linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 ./package.sh --targets linux-amd64,linux-arm64   # selected targets only
-./package.sh --version 0.5.1                    # custom version string
+./package.sh --version 0.5.1.1                  # custom version string
 ```
 
 Artifacts land in `dist/` with a `.sha256` file. Linux archives embed all 10 official plugins,
@@ -414,6 +416,7 @@ internal/
     web/
       css/panel-theme.css  # shared theme tokens (5 themes × light/dark)
       js/panel-theme.js    # theme switching / iframe following
+      js/panel-shared.js   # shared pure helpers (esc/api/pageToast)
       js/panel-plugin-i18n.js  # shared zh/en dictionary and language sync (mp-lang)
       js/panel-plugin-ui.js    # shared click-to-copy and toast helpers
 plugins/                   # official plugin sources (10)
@@ -428,10 +431,10 @@ plugins/                   # official plugin sources (10)
   mcp-agent/               # Go: MCP agent
   hello/                   # Go: minimal keepalive example (~7 MB)
 docs/M3-design.md          # historical M3 plugin ecosystem design (0.4.0)
-scripts/                   # helper scripts
+scripts/                   # helper scripts (plugins.sh plugin list, e2e-plugins.sh smoke)
 ```
 
-The panel frontend lives in `internal/embed/web/` and is plain HTML/CSS/JS embedded at build time; theme variables are centralized in `css/panel-theme.css`, and official plugin pages include `css/panel-theme.css`, `js/panel-theme.js`, `js/panel-plugin-i18n.js`, and `js/panel-plugin-ui.js`.
+The panel frontend lives in `internal/embed/web/` and is plain HTML/CSS/JS embedded at build time; theme variables are centralized in `css/panel-theme.css`, and official plugin pages include `css/panel-theme.css`, `js/panel-theme.js`, `js/panel-plugin-i18n.js`, `js/panel-shared.js`, and `js/panel-plugin-ui.js`.
 
 ## Roadmap
 

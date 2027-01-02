@@ -1,9 +1,38 @@
 # 更新日志
 
 本文件记录 IotaPanel 的版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 `主版本.次版本.修订号`。
+版本号通常遵循 `主版本.次版本.修订号`；紧急补丁使用第四位（如 `0.5.1.1`）。
 
-## [Unreleased]
+## [0.5.1.1] - 2027-01-02
+
+### 修复（Fixed）
+
+- **插件安装/更新**：URL 安装改为流式落盘并边下边校验 SHA256；文件替换与数据库登记失败会回滚旧版本；安装日志中的 URL 会去掉查询串和用户信息。
+- **并发与重启**：内嵌插件安装等待冷启动完成改用启动信号，不再持锁轮询；面板重启先刷新响应再异步重启，移除固定 500ms 等待。
+- **构建脚本**：`build.sh` / `package.sh` 共用 `scripts/plugins.sh` 单一插件清单；`package.sh` 读不到版本号时直接报错，不再静默使用旧版本。
+- **初始化/登录/设置**：初始化进度落库失败时使用内存进度兜底；密码哈希升级、最后登录时间、单会话踢人、退出吊销、安全策略保存等失败不再静默；安全策略保存失败会返回错误。
+- **配置与令牌**：HTTPS 网关、MCP Agent 配置损坏时不再静默当默认值；MCP 访问令牌随机源失败时拒绝启动。
+- **安装/卸载与回滚**：安装回滚失败如实报告；卸载能区分“插件未在运行”和真实停止失败；防火墙回滚记录落盘失败会在接口返回警告。
+- **等待逻辑**：端口就绪、进程退出、ACME 续期、CLI 重启等等待改用 ticker/超时控制，移除生产代码中的固定 `time.Sleep`。
+- **数据库**：主文件损坏且改名留存失败时，警告如实说明。
+
+### 变更（Changed）
+
+- **MCP Agent**：工具定义、权限和实现合并到 `tools.go` 单一注册表；`serverInfo.version` 与 manifest 统一为 `0.1.1`，并加一致性测试。
+- **数据库 SQL 解析**：`firstStatement` 拆成引号/行注释/块注释扫描小函数；新增表驱动与模糊测试，锁定原有行为。
+- **前端共享脚本**：新增 `panel-shared.js`（`esc` / `api` / `pageToast`），插件页与核心主界面复用；`panel-plugin-ui.js` 只负责复制与浮动提示；界面、文字、交互不变。
+- **长文件拆分**：核心 `handlers.go` / `server.go` / `manager.go`，以及 https-front、firewall、docker、file-manager、mcp-agent、database、cron、resource-monitor 按职责拆成小文件；docker、mcp-agent、database、firewall 的大测试按主题拆分。
+- **版本**：面板版本升至 `0.5.1.1`；官方插件版本保持不变（本次为内部重构，插件中心不会提示插件更新）。
+
+### 测试（Tests）
+
+- 新增初始化进度兜底、HTTPS 网关配置损坏、MCP 配置损坏、MCP 工具注册表/版本一致性、SQL 解析表驱动/模糊测试等测试。
+- 完整 `go test ./...`、`go test -tags e2e ./internal/e2e/`、`scripts/e2e-plugins.sh`、关键包 `go test -race` 均通过。
+
+### 已知未做
+
+- 官方插件版本号未递增；已安装用户通过插件中心不会看到插件更新，本次随面板核心一起更新的内嵌插件需要重新安装或等待后续插件版本递增。
+- 本轮未跑 Playwright 无头浏览器 UI 回归（使用完整测试、端到端测试、插件冒烟和关键包 race 覆盖）。
 
 ### 文档与仓库
 
@@ -13,6 +42,7 @@
 - 同步补全 `README.en.md` 的安装/打包、日常使用、HTTPS、对比、项目结构、路线图与 MCP Agent 教程；更新 `package.sh` 版本示例和 README 打包表。
 - 补全 `DEVELOPMENT.md`：新增官方插件中心与内嵌更新、贡献与 PR 流程、MCP Agent 开发、性能与资源基线章节；修正打包/发布数字与 Go 版本说明。
 - 新增 `CONTRIBUTING.md` / `CONTRIBUTING.en.md` 与 `DEVELOPMENT.en.md`；同步 `README.md` / `README.en.md` 的文档链接。
+- 本轮同步更新 `README.md` / `README.en.md` 的当前版本、下载链接与 0.5.1.1 更新说明；`DEVELOPMENT.md` / `DEVELOPMENT.en.md` 补充共享前端脚本、插件清单单一来源、MCP 工具注册表、拆分后的文件结构与测试命令；`CONTRIBUTING.md` / `CONTRIBUTING.en.md` 补充并发测试与插件清单说明。
 
 ## [0.5.1] - 2027-01-01
 

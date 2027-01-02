@@ -7,6 +7,7 @@
 
 > 📌 本项目即 **MicroPanel** 的更名版：原名 MicroPanel（[github.com/plainfate/IotaPanel](https://github.com/plainfate/IotaPanel)），现更名为 **IotaPanel**，遵循 Apache-2.0 许可证。
 > 安装包随更名同步改为 `iotapanel-*`。
+> 当前版本：**v0.5.1.1** · 从源码构建需要 **Go 1.25+** · 许可证：**Apache-2.0**
 
 > 📖 其他文档：[更新日志 CHANGELOG.md](CHANGELOG.md) · [English README](README.en.md) · [开发指南 DEVELOPMENT.md](DEVELOPMENT.md) · [English Development Guide](DEVELOPMENT.en.md) · [贡献指南 CONTRIBUTING.md](CONTRIBUTING.md) · [M3 设计稿（历史，0.4.0 插件生态）](docs/M3-design.md)
 
@@ -78,27 +79,27 @@ PANEL_HOME=/tmp/mp-dev ./bin/panel
 
 **第 1 步：下载对应架构的安装包**
 下面以 Linux ARM64 为例。其他平台把文件名换成：
-- Linux x86_64 → `iotapanel-0.5.1-linux-amd64.tar.gz`
-- Linux ARM64 → `iotapanel-0.5.1-linux-arm64.tar.gz`
-- Windows x86_64 → `iotapanel-0.5.1-windows-amd64.tar.gz`
-- Windows ARM64 → `iotapanel-0.5.1-windows-arm64.tar.gz`
-- macOS x86_64 → `iotapanel-0.5.1-darwin-amd64.tar.gz`
-- macOS ARM64 → `iotapanel-0.5.1-darwin-arm64.tar.gz`
+- Linux x86_64 → `iotapanel-0.5.1.1-linux-amd64.tar.gz`
+- Linux ARM64 → `iotapanel-0.5.1.1-linux-arm64.tar.gz`
+- Windows x86_64 → `iotapanel-0.5.1.1-windows-amd64.tar.gz`
+- Windows ARM64 → `iotapanel-0.5.1.1-windows-arm64.tar.gz`
+- macOS x86_64 → `iotapanel-0.5.1.1-darwin-amd64.tar.gz`
+- macOS ARM64 → `iotapanel-0.5.1.1-darwin-arm64.tar.gz`
 
 ```bash
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-arm64.tar.gz
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-linux-arm64.tar.gz
 ```
 
 **第 2 步：解压**
 
 ```bash
-tar xzf iotapanel-0.5.1-linux-arm64.tar.gz
+tar xzf iotapanel-0.5.1.1-linux-arm64.tar.gz
 ```
 
 **第 3 步：进入解压目录**
 
 ```bash
-cd iotapanel-0.5.1-linux-arm64
+cd iotapanel-0.5.1.1-linux-arm64
 ```
 
 **第 4 步：运行安装脚本**（默认装到 /data/panel 并注册 systemd 自动启动）
@@ -124,22 +125,22 @@ git clone https://github.com/plainfate/IotaPanel.git && cd IotaPanel
 **再执行一行安装**（Linux，两种架构任选其一）：
 
 ```bash
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-arm64.tar.gz   # ARM64
-bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-linux-amd64.tar.gz   # x86_64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-linux-arm64.tar.gz   # ARM64
+bash install.sh -d /data/panel --url https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-linux-amd64.tar.gz   # x86_64
 ```
 
 Windows / macOS 包内**没有 install.sh**，需手动解压后直接运行：
 
 ```bash
 # Windows x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-windows-amd64.tar.gz
-tar xzf iotapanel-0.5.1-windows-amd64.tar.gz   # 或右键「全部解压」
-cd iotapanel-0.5.1-windows-amd64 && bin\panel.exe
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-windows-amd64.tar.gz
+tar xzf iotapanel-0.5.1.1-windows-amd64.tar.gz   # 或右键「全部解压」
+cd iotapanel-0.5.1.1-windows-amd64 && bin\panel.exe
 
 # macOS x64
-curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1/iotapanel-0.5.1-darwin-amd64.tar.gz
-tar xzf iotapanel-0.5.1-darwin-amd64.tar.gz
-cd iotapanel-0.5.1-darwin-amd64 && bin/panel
+curl -fLO https://github.com/plainfate/IotaPanel/releases/download/v0.5.1.1/iotapanel-0.5.1.1-darwin-amd64.tar.gz
+tar xzf iotapanel-0.5.1.1-darwin-amd64.tar.gz
+cd iotapanel-0.5.1.1-darwin-amd64 && bin/panel
 ```
 
 #### 方式三：本地构建后安装（仅开发者/内测）
@@ -175,7 +176,9 @@ cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 > 三个新插件的完整流程——防火墙在 nft 后端新增规则、确认保持、手动回滚、超时自动回滚；数据库连真实 MariaDB 10.11
 > 做连接测试、只读查询、写模式库名确认、备份与恢复；Docker 拉镜像、建临时容器、按名字删除（对正在跑的业务容器发删除请求被拦住）。
 > 系统原有防火墙规则、SSH 连接与线上容器全程未受影响。
-> 当前 v0.5.1 也已在该环境部署运行。
+> 当前 v0.5.1.1 也已在该环境部署运行。
+
+> 🔧 **v0.5.1.1 更新亮点**：内部重构与可靠性修复——插件安装/更新失败回滚、配置损坏保护、初始化/登录/设置保存失败不再静默、MCP 工具单一注册表与版本统一、SQL 解析测试补齐、前端重复小工具合并、核心与插件长文件拆分；界面与操作不变。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 > ✨ **v0.5.1 更新亮点**：5 套主题 + 浅/深模式统一覆盖核心与全部官方插件页；「插件」页新增官方插件中心与一键更新；
 > 全部 10 个官方插件页支持中英文双语与人性化交互（点击复制、加载禁用/失败重试、移动端触控、终端 A-/A+ 字号等）；
@@ -187,7 +190,7 @@ cd iotapanel-0.5.1-darwin-amd64 && bin/panel
 ```bash
 ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
-./package.sh --version 0.5.1              # 自定义版本号
+./package.sh --version 0.5.1.1            # 自定义版本号
 ```
 
 产物（`dist/`，附 `.sha256`）：
@@ -427,6 +430,7 @@ internal/
     web/
       css/panel-theme.css  # 核心与插件共用的主题 token（5 主题 × 浅/深模式）
       js/panel-theme.js    # 共享主题切换/iframe 跟随脚本
+      js/panel-shared.js   # 核心与插件页共用的纯工具（esc/api/pageToast）
       js/panel-plugin-i18n.js  # 官方插件页共享中英字典与语言同步（mp-lang）
       js/panel-plugin-ui.js    # 官方插件页共享点击复制与 toast 提示
 plugins/                   # 官方插件源码（10 个）
@@ -441,9 +445,9 @@ plugins/                   # 官方插件源码（10 个）
   mcp-agent/               # Go：MCP Agent
   hello/                   # Go：极简保活示例（约 7MB）
 docs/M3-design.md          # M3 插件生态历史设计稿
-scripts/                   # 辅助脚本
+scripts/                   # 辅助脚本（plugins.sh 插件清单、e2e-plugins.sh 冒烟）
 ```
-（面板前端位于 internal/embed/web/，纯 HTML/CSS/JS，编译期内嵌进核心二进制；主题变量集中在 `css/panel-theme.css`，官方插件页统一引入 `css/panel-theme.css`、`js/panel-theme.js`、`js/panel-plugin-i18n.js` 与 `js/panel-plugin-ui.js`。）
+（面板前端位于 internal/embed/web/，纯 HTML/CSS/JS，编译期内嵌进核心二进制；主题变量集中在 `css/panel-theme.css`，官方插件页统一引入 `css/panel-theme.css`、`js/panel-theme.js`、`js/panel-plugin-i18n.js`、`js/panel-shared.js` 与 `js/panel-plugin-ui.js`。）
 
 ## 路线图（Roadmap）
 

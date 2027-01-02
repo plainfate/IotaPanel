@@ -22,6 +22,7 @@ Optional checks:
 ```bash
 go test -tags e2e ./internal/e2e/   # end-to-end: real build, real process, real token
 ./scripts/e2e-plugins.sh            # official plugin smoke test
+go test -race ./...                 # concurrency/data-race check (slower; CI runs it)
 ```
 
 ## Branch and PR rules
@@ -52,7 +53,7 @@ go test -tags e2e ./internal/e2e/   # end-to-end: real build, real process, real
 - Frontend code must use the shared theme tokens and the Chinese/English conventions; do not hard-code colours or Chinese text (see DEVELOPMENT.en.md sections 4.8 and 5.6).
 - Never commit secrets, tokens, `.env`, `dist/`, `bin/`, or `internal/embed/plugins/` build artifacts (except `.keep`).
 - Sync `CHANGELOG.md` for user-visible changes; keep the Chinese and English docs in sync (`README.md` / `README.en.md`, `DEVELOPMENT.md` / `DEVELOPMENT.en.md`).
-- When adding an official plugin, update the platform plugin lists in `build.sh` / `package.sh` as described in DEVELOPMENT.en.md section 8, and update the README, DEVELOPMENT appendix and CHANGELOG.
+- When adding an official plugin, update `ALL_PLUGINS` / `plugin_list()` in `scripts/plugins.sh` as described in DEVELOPMENT.en.md section 8, and update the README, DEVELOPMENT appendix and CHANGELOG.
 
 ## Security reports
 

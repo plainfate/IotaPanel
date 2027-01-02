@@ -7,7 +7,7 @@
 # 用法:
 #   ./package.sh                              # 打包全部平台: linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-amd64 darwin-arm64
 #   ./package.sh --targets linux-amd64,linux-arm64   # 只打指定平台
-#   ./package.sh --version 0.5.1              # 自定义版本号
+#   ./package.sh --version 0.5.1.1            # 自定义版本号
 #
 # 产物（dist/）:
 #   iotapanel-<版本>-linux-<amd64|arm64>.tar.gz        # 含 install.sh（一键安装）
@@ -27,7 +27,7 @@ VERSION=""
 TARGETS=""
 
 usage() {
-  echo "用法: ./package.sh [--targets linux-amd64,linux-arm64,windows-amd64,windows-arm64,darwin-amd64,darwin-arm64] [--version 0.5.1]"
+  echo "用法: ./package.sh [--targets linux-amd64,linux-arm64,windows-amd64,windows-arm64,darwin-amd64,darwin-arm64] [--version 0.5.1.1]"
 }
 
 # 解析命令行参数

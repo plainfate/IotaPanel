@@ -22,6 +22,7 @@ go test ./...
 ```bash
 go test -tags e2e ./internal/e2e/   # 端到端：真编译、真起进程、真走令牌
 ./scripts/e2e-plugins.sh            # 官方插件冒烟
+go test -race ./...                 # 并发/数据竞争检查（较慢，CI 会跑）
 ```
 
 ## 分支与 PR 规则
@@ -52,7 +53,7 @@ go test -tags e2e ./internal/e2e/   # 端到端：真编译、真起进程、真
 - 前端使用共享主题 token 与中英文文案约定，不要写死配色或硬编码中文（见 DEVELOPMENT.md 4.8 与 5.6）。
 - 不要提交密钥、令牌、`.env`、`dist/`、`bin/`、`internal/embed/plugins/` 构建产物（`.keep` 除外）。
 - 用户可见的改动请同步 `CHANGELOG.md`；文档改动请同步中文与英文版本（`README.md` / `README.en.md`、`DEVELOPMENT.md` / `DEVELOPMENT.en.md`）。
-- 新增官方插件时，按 DEVELOPMENT.md 第 8 节更新 `build.sh` / `package.sh` 的平台插件列表，并补 README、DEVELOPMENT 附录和 CHANGELOG。
+- 新增官方插件时，按 DEVELOPMENT.md 第 8 节更新 `scripts/plugins.sh` 的 `ALL_PLUGINS` / `plugin_list()`，并补 README、DEVELOPMENT 附录和 CHANGELOG。
 
 ## 安全报告
 

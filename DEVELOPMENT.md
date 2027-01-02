@@ -27,7 +27,7 @@
 
 附录：[官方插件清单](#附录官方插件清单)
 
-> 文档对应版本：**v0.5.1**。若你手上的代码与文中描述不符，以 `CHANGELOG.md` 与代码为准（本文件也会随之更新）。
+> 文档对应版本：**v0.5.1.1**。若你手上的代码与文中描述不符，以 `CHANGELOG.md` 与代码为准（本文件也会随之更新）。
 
 ---
 
@@ -41,7 +41,7 @@
 | git / curl | 任意 | 版本管理与下载依赖 |
 | Python 3 | 可选 | 只在写「Shell/Python 插件」时需要 |
 
-三平台差异（以 0.5.1 为准）：
+三平台差异（以 0.5.1.1 为准）：
 
 | 能力 | Linux | macOS | Windows |
 |---|---|---|---|
@@ -149,11 +149,12 @@ IotaPanel/
 │       ├── web/              #   前端（纯 HTML/CSS/JS，编译期内嵌）
 │       │   ├── css/panel-theme.css  #   核心与全部官方插件共用的主题 token
 │       │   ├── js/panel-theme.js    #   主题同步脚本（localStorage + storage/postMessage）
+│       │   ├── js/panel-shared.js    #   核心与插件页共用纯工具（esc/api/pageToast）
 │       │   ├── js/panel-plugin-i18n.js  # 官方插件页共享中英文切换（window.PLUGIN_I18N / MPI18N）
 │       │   ├── js/panel-plugin-ui.js    # 官方插件页共享点击复制与 toast（MPUI）
 │       └── plugins/          #   官方插件包（build.sh 生成；.keep 被跟踪以保证干净 clone 可编译）
 ├── plugins/                  # 官方插件源码（10 个：含 cron/firewall/database/docker 等）
-├── scripts/                  # 辅助脚本（e2e-plugins.sh / e2e-plugins.ps1 冒烟测试）
+├── scripts/                  # 辅助脚本（plugins.sh 插件清单；e2e-plugins.sh / e2e-plugins.ps1 冒烟测试）
 ├── build.sh                  # 构建脚本（插件编译内嵌 + 核心编译；Windows 目标自动补 .exe）
 ├── package.sh                # 多平台打包脚本（4 平台 dist/*.tar.gz + .sha256，含行尾自检）
 ├── install.sh                # 一键安装脚本（部署 + systemd + panel 命令 + 令牌提示）
@@ -232,6 +233,8 @@ IotaPanel/
 
 ### 4.5 插件管理器 `internal/plugins/manager.go` —— 最核心的模块
 
+> 该模块按职责拆成 `manager.go`（生命周期/状态）、`manager_idle.go`（空闲/保活）、`manager_process.go`（端口/进程/日志）；下面按机制说明。
+
 插件生命周期状态机：
 
 ```text
@@ -276,6 +279,8 @@ IotaPanel/
 - 支持 WebSocket 升级（终端插件依赖），并实现了 `http.Flusher` 透传（SSE/流式响应；`Accept: text/event-stream` 或 `?stream=1` 时立即刷新）。
 
 ### 4.7 API 层 `internal/api/`
+
+> 该包按职责拆成 `server.go`（路由/网关）、`server_middleware.go`（鉴权/中间件）、`server_static.go`（静态文件）、`handlers.go`（登录/插件/设置）、`handlers_setup.go`（初始化）、`install_bundled.go`（内嵌安装）、`store.go`（URL 安装）等；下面按功能说明。
 
 **中间件栈**（外层→内层）：
 
@@ -348,11 +353,15 @@ limitAPIBody（/api/* 请求体 ≤ 64 KiB） → logRequests（访问日志） 
   - **插件名与菜单名的英文**：manifest 支持 `title_en`、`description_en` 与每个菜单的
     `menus[].title_en`；核心 `/api/plugins` 与 `/api/store` 会把英文字段带给前端，
     侧边栏、插件中心、抽屉与初始化向导按当前界面语言选择显示（缺英文时回退中文）。
+- **核心与插件页共用的纯工具脚本**：`internal/embed/web/js/panel-shared.js` 提供
+  `MPUI.esc`（HTML 转义）、`MPUI.api`（JSON 请求封装，核心主界面传入 `redirectOn401: true`）
+  与 `MPUI.pageToast`（绑定页面 `#toast` 的轻提示工厂）；`panel-plugin-ui.js` 只负责复制与浮动提示，
+  不再覆盖这些工具。核心 `js/app.js` 与全部官方插件页都先加载 `panel-shared.js`。
 - **官方插件页共享 UI 脚本**：`internal/embed/web/js/panel-plugin-ui.js` 提供
   `MPUI.toast(msg, kind)` 与 `MPUI.copyText(value)`（Clipboard API + `execCommand` 兜底），
   并统一处理 `[data-copy]`、`code`、`.cmd`、`pre` 的点击复制与中英文轻提示；
   按钮/链接/表单控件默认保留自身行为（显式 `data-copy` 除外），用户正在拖选文本时不抢点击。
-  所有 10 个官方插件页都同时引入 `panel-plugin-i18n.js` 与 `panel-plugin-ui.js`。
+  所有 10 个官方插件页都同时引入 `panel-plugin-i18n.js`、`panel-shared.js` 与 `panel-plugin-ui.js`。
   交互基线：代码块/命令预览必须可点击复制，加载中/处理中禁用并给出反馈，失败可重试，
   移动端支持触控与窄屏布局。
 - **响应式与无障碍**：核心与插件页需适配移动端窄屏；对话框要有关联的语义/键盘可达性，toast 使用 `aria-live`，
@@ -361,6 +370,17 @@ limitAPIBody（/api/* 请求体 ≤ 64 KiB） → logRequests（访问日志） 
 - **打开插件页的正确姿势**：先 `POST /api/plugins/{name}/start` 确保进程就绪，再设置 iframe 的 `src`；
   失败就把后端原因显示在遮罩层上，而不是让用户看一页 502 JSON。
 - 主界面前端调用 API 用**绝对路径**（`/api/...`）；**插件自己的前端页面必须用相对路径**（见 5.6）。
+
+### 4.9 错误处理与并发约定
+
+这些约定是 0.5.1.1 重构后形成的硬约束，改核心/插件时请遵守：
+
+- **状态写入失败必须显式处理**：数据库、配置文件、回滚记录等写入失败要返回错误或明确告警；连接关闭、进程信号、临时文件清理可以尽力而为，但不能影响主流程结果。
+- **等待用信号/超时，不用固定 sleep**：优先用 channel、context、ticker 或显式超时；不要用 `time.Sleep` 猜“应该完成了”。
+- **插件冷启动等待用完成信号**：安装/更新前用 `Manager.WaitStarting(ctx, name)`，不要在安装锁内轮询。
+- **官方插件名单唯一来源**：`scripts/plugins.sh` 的 `ALL_PLUGINS` / `plugin_list()`；`build.sh` 与 `package.sh` 都从这里读取。
+- **前端共享工具**：纯工具放 `panel-shared.js`，复制/浮动提示放 `panel-plugin-ui.js`；新插件页必须同时引入。
+- **提交前检查**：`gofmt -l .`、`go vet ./...`、`go test ./...`；并发相关改动再跑关键包 `go test -race`。
 
 ---
 
@@ -539,7 +559,7 @@ Go 插件里用 `//go:embed web` 内嵌前端再按路径读出即可（参考 `
 这样 5 套主题 × 浅/深模式在核心与插件间始终一致，设置页切换后 iframe 即时同步。
 
 **官方插件页的双语与交互同样走共享脚本**：在 `<head>` 中定义 `window.PLUGIN_I18N` 字典后引入
-`/js/panel-plugin-i18n.js`，并用 `data-i18n*` / `MPI18N.t()` 标注文案；再引入 `/js/panel-plugin-ui.js`
+`/js/panel-plugin-i18n.js`，并用 `data-i18n*` / `MPI18N.t()` 标注文案；再引入 `/js/panel-shared.js` 与 `/js/panel-plugin-ui.js`
 让 `[data-copy]`、`code`、`.cmd`、`pre` 支持点击复制与 `MPUI.toast` 提示。语言来自 `localStorage('mp-lang')`，
 父页面切换语言或打开 iframe 时以 `postMessage({ type: 'mp-lang', lang })` 同步，同源 `storage` 事件也会触发更新；
 后端返回的动态文案（如 cron 的人话时间、部分错误/警告）仍可能保持中文。
@@ -737,6 +757,8 @@ curl -b <cookie> http://127.0.0.1:8787/api/hello
    （不改写的话 Windows 上 exec 会报 `executable file not found`，插件页面固定 502）；
 4. 编译核心 → `bin/panel`。
 
+**官方插件名单唯一来源**：`scripts/plugins.sh` 的 `ALL_PLUGINS` 与 `plugin_list()`；`build.sh` 与 `package.sh` 都从它读取，不要在脚本里再抄一份。
+
 **`./package.sh`**：按平台交叉编译并打包，版本号取自 `config.Version` 或 `--version`。
 
 | 目标 | 内嵌插件 | 产物 |
@@ -764,6 +786,7 @@ curl -b <cookie> http://127.0.0.1:8787/api/hello
 ```bash
 go test ./...                                  # 全量单元/集成测试
 go test -count=1 ./internal/api ./internal/db  # 指定包
+go test -race ./...                            # 并发/数据竞争检查（CI 会跑）
 go test -tags e2e -count=1 -v ./internal/e2e/  # 端到端：真编译、真起进程、真走令牌
 ./scripts/e2e-plugins.sh                       # 官方插件冒烟（bash）
 ```
@@ -773,32 +796,32 @@ go test -tags e2e -count=1 -v ./internal/e2e/  # 端到端：真编译、真起�
 开发机上已把浏览器放在 SSD `/mnt/usb/playwright-browsers`，通过 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录即可，
 不必把浏览器下载进仓库或写进 `package.json`。0.5.1 的一次回归为 52/52 通过。
 
-现有测试覆盖（0.5.1）：
+现有测试覆盖（0.5.1.1）：
 
 | 包 | 覆盖点 |
 |---|---|
 | `internal/auth` | 口令哈希新旧格式、令牌签发/校验/过期、JTI |
 | `internal/db` | 用户/插件/会话 CRUD、`.bak` 回退、`.tmp` 清理、会话修剪、API 会话吊销 |
-| `internal/api` | 初始化令牌流程、日志穿越、SSRF 校验、插件包解压防御、CSRF 同源、免登录白名单、受信反代客户端 IP、64 KiB 请求体上限 |
+| `internal/api` | 初始化令牌流程、日志穿越、SSRF 校验、插件包解压防御、CSRF 同源、免登录白名单、受信反代客户端 IP、64 KiB 请求体上限、初始化进度内存兜底、安全策略保存错误、URL 安装事务/流式下载 |
 | `internal/gateway` | 路径改写、XFF 剥离、502 脱敏、flush 间隔、编码路径（用真子进程假插件） |
 | `internal/config` | 默认值、`.env` 优先、`PANEL_HOME` 二次定位、端口池校验、令牌幂等 |
-| `internal/plugins` | 端口探测、日志轮转、端口分配、进程身份校验、manifest 校验 |
+| `internal/plugins` | 端口探测、日志轮转、端口分配、进程身份校验、manifest 校验、启动完成信号、卸载停止哨兵、ticker 等待 |
 | `cmd/panel` | CLI 纯函数、`panel log -n`、帮助文本 |
-| `plugins/*` | terminal 的 Origin/环境变量（不依赖宿主机 `TERM`）、resource-monitor 的归一化、mcp-agent 的令牌/超时/回环、https-front 的证书与脱敏、firewall 的回滚持久化 |
+| `plugins/*` | terminal 的 Origin/环境变量（不依赖宿主机 `TERM`）、resource-monitor 的归一化、mcp-agent 的令牌/超时/回环/工具注册表/版本一致性/配置损坏、https-front 的证书与脱敏/配置损坏、firewall 的回滚持久化/落盘警告、database 的 SQL 解析表驱动/模糊测试 |
 
 ### 6.5 发布流程（版本号 → 打包 → Release）
 
 1. **升版本号**：`internal/config/config.go` 的 `Version`；同步 `README.md` / `README.en.md` 里的下载链接与
    `CHANGELOG.md` 顶部新增一节（写清「修复 / 变更 / 已知未做」）。
-2. **自测**：`./build.sh && go vet ./... && go test ./... && go test -tags e2e ./internal/e2e/`。
+2. **自测**：`./build.sh && go vet ./... && go test ./... && go test -race ./... && go test -tags e2e ./internal/e2e/ && ./scripts/e2e-plugins.sh`。
 3. **打包**：`./package.sh`（产物在 `dist/`，含 6 个 tar.gz + 6 个 `.sha256`，共 12 个文件）。
 4. **打 tag + 推送**：
 
 ```bash
 git add -A && git commit -m "fix(scope): ..."
 git push origin main
-git tag -a v0.5.x -m "一句话说明本版重点"
-git push origin v0.5.x
+git tag -a v0.5.1.1 -m "一句话说明本版重点"
+git push origin v0.5.1.1
 ```
 
 5. **发 Release**：把 `dist/` 下 12 个文件全部作为资产上传。
@@ -883,15 +906,15 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 
 ### 8.1 构建期：插件如何被内嵌
 
-- `build.sh` 默认编译全部 10 个官方插件；可用 `PLUGINS="hello mcp-agent"` 只编子集（Windows 目标由 `package.sh` 显式传入）。
+- `build.sh` 默认编译 `scripts/plugins.sh` 中 `ALL_PLUGINS` 的全部 10 个官方插件；可用 `PLUGINS="hello mcp-agent"` 只编子集（Windows 目标由 `package.sh` 显式传入）。
 - 每个插件执行 `go build -trimpath -ldflags="-s -w"` → `gzip -9`，只保留 `.gz` 与 `manifest.yaml`；Windows 目标会把 manifest 的 `command` 改写为 `bin/<name>.exe`。
-- `package.sh` 的 `plugin_list()` 按平台裁剪：
+- `scripts/plugins.sh` 的 `plugin_list()` 按平台裁剪（`build.sh` 与 `package.sh` 共用）：
   - Linux：10 个全含；
   - macOS：7 个（不含 `firewall` / `database` / `docker`）；
   - Windows：6 个（再排除 `terminal`）。
 - 新增官方插件时：
   1. 在 `plugins/<name>/` 放 `manifest.yaml`、源码和 `web/`（如有）；
-  2. 把插件名加入 `build.sh` 的默认 `PLUGINS`，以及 `package.sh` 的 `plugin_list()` 中对应平台列表；
+  2. 把插件名加入 `scripts/plugins.sh` 的 `ALL_PLUGINS` 和 `plugin_list()` 中对应平台列表（不要在 `build.sh` / `package.sh` 里再抄一份）；
   3. `./build.sh` 后确认 `internal/embed/plugins/<name>/` 下生成了 `.gz` 和 manifest；
   4. `./package.sh` 确认各平台包内插件集正确；
   5. 更新 `README.md`、`README.en.md`、本文件附录与 `CHANGELOG.md`。
@@ -941,6 +964,7 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 - 不要提交密钥、令牌、`dist/`、`bin/`、`internal/embed/plugins/` 构建产物（`.keep` 除外）。
 - 安全漏洞不要开公开 issue；使用 GitHub 仓库的 **Security → Report a vulnerability** 私下报告（界面不可用时直接联系维护者）。
 - 用户可见的改动请同步 `CHANGELOG.md`；文档改动请同步中文/英文版本。
+- 官方插件名单只改 `scripts/plugins.sh`（`ALL_PLUGINS` / `plugin_list()`），不要在 `build.sh` / `package.sh` 里再维护第二份。
 
 ---
 
@@ -976,7 +1000,7 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
 
 ### 10.3 开发与测试
 
-- 代码：`plugins/mcp-agent/main.go`；测试：`plugins/mcp-agent/main_test.go`（令牌校验、`tools/list`、回环限制、超时、进程树等）。
+- 代码：`plugins/mcp-agent/main.go`、`config.go`、`panel_client.go`、`proc.go`、`tools.go`；测试按主题拆在 `*_test.go`（令牌校验、`tools/list`、回环限制、超时、进程树、配置加密、工具注册表等）。
 - 单元测试：
   ```bash
   go test ./plugins/mcp-agent
@@ -988,7 +1012,7 @@ Windows 的 `exec` 只认 `.exe`。0.3.15 起核心会兜底尝试 `command + ".
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
   应返回 6 个工具。
-- 新增工具：在 `toolDefs()` 注册名称/描述/inputSchema，在 `callTool()` 增加分发；写操作要明确配置开关与鉴权；补单测。
+- 新增工具：在 `tools.go` 的 `mcpTools` 注册表加一项（名称/描述/inputSchema/权限/实现），`toolDefs()` 与 `callTool()` 会自动同步；写操作要明确配置开关与鉴权；补单测。`serverInfo.version` 必须与 `manifest.yaml` 的 `version` 一致（有测试守护）。
 - 安全：`auth: none` 只应由自带强鉴权的插件声明；第三方插件声明 `auth: none` 不会自动进入核心白名单。公网部署必须 HTTPS。
 
 ---
