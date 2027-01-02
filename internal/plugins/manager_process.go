@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -101,7 +102,10 @@ func (m *Manager) readPortMap() (map[string]PortMapEntry, error) {
 		return out, nil
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		_ = os.Rename(m.portMapPath, m.portMapPath+".corrupt")
+		if renameErr := os.Rename(m.portMapPath, m.portMapPath+".corrupt"); renameErr != nil {
+			m.log.Warn("保存损坏的端口映射文件失败", "err", renameErr)
+			return map[string]PortMapEntry{}, fmt.Errorf("port-map.json 内容损坏（改名留存也失败: %v）: %w", renameErr, err)
+		}
 		return map[string]PortMapEntry{}, fmt.Errorf("port-map.json 内容损坏（已留存为 port-map.json.corrupt）: %w", err)
 	}
 	return out, nil
@@ -141,15 +145,19 @@ func (m *Manager) savePortMapLocked() {
 func waitPort(bind string, port int, timeout time.Duration) error {
 	addr := net.JoinHostPort(bind, strconv.Itoa(port))
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if !time.Now().Before(deadline) {
+			return errors.New("timeout waiting for plugin port")
+		}
 		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
 		if err == nil {
 			conn.Close()
 			return nil
 		}
-		time.Sleep(100 * time.Millisecond)
+		<-ticker.C
 	}
-	return errors.New("timeout waiting for plugin port")
 }
 
 // isListening 探测指定地址的 TCP 端口是否已被监听。
@@ -179,12 +187,16 @@ func killProc(rt *Runtime) {
 	if runtime.GOOS == "windows" {
 		// Windows 上没有可被捕获的 SIGTERM：Signal(syscall.SIGTERM) 直接报错并被忽略，
 		// 再空等 3 秒优雅窗口纯属浪费（每次 stop / restart / 卸载都白等 3 秒）。
+		// 进程也可能在检查与 Kill 之间自行退出；失败只说明目标已不在。
 		_ = proc.Kill()
 		return
 	}
+	// 进程可能在检查与发信号之间退出；Signal 失败只说明目标已不在，后续 sameProcess 会确认。
 	_ = proc.Signal(syscall.SIGTERM)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
 	for i := 0; i < 30; i++ { // 最多等 3 秒优雅退出
-		time.Sleep(100 * time.Millisecond)
+		<-ticker.C
 		if !sameProcess(rt) {
 			return // 原进程已退出（或 PID 被复用），不再处理
 		}
@@ -221,6 +233,8 @@ func tailLog(path string, n int) (string, error) {
 // 在每次打开日志前调用，防止日志无限增长。
 func rotateLog(path string, maxBytes int64) {
 	if fi, err := os.Stat(path); err == nil && fi.Size() > maxBytes {
-		_ = os.Rename(path, path+".1")
+		if err := os.Rename(path, path+".1"); err != nil {
+			log.Printf("[plugins] 轮转插件日志失败（%s）: %v", path, err)
+		}
 	}
 }

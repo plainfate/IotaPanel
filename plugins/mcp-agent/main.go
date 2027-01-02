@@ -29,6 +29,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"html"
 	"log"
 	"net"
@@ -58,8 +59,13 @@ func main() {
 		home = "/data/panel"
 	}
 	dir := filepath.Join(home, "etc", "mcp-agent")
-	os.MkdirAll(dir, 0o755)
-	token := loadToken(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("[mcp-agent] 创建配置目录失败: %v", err)
+	}
+	token, err := loadToken(dir)
+	if err != nil {
+		log.Fatalf("[mcp-agent] 生成访问令牌失败: %v", err)
+	}
 	// 旧版本把面板管理员密码明文写在 config.yaml 里：启动时就地迁移成密文，
 	// 不等「用户下次点保存」——手工改过配置的机器可能一年都不会再点那次保存。
 	migratePlaintextPassword(home, dir)
@@ -83,7 +89,9 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 	<-sig
-	_ = srv.Close()
+	if err := srv.Close(); err != nil {
+		log.Printf("[mcp-agent] 关闭 HTTP 服务失败: %v", err)
+	}
 }
 
 // newMux 组装全部路由，单独抽出来是为了让「哪些端点受回环限制」能被测试直接验证，
@@ -138,23 +146,25 @@ func newMux(token, home, dir string, cfg Config, pc *panelClient) *http.ServeMux
 	return mux
 }
 
-func loadToken(dir string) string {
+func loadToken(dir string) (string, error) {
 	p := filepath.Join(dir, "token")
 	if b, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(b))) >= 16 {
-		return strings.TrimSpace(string(b))
+		return strings.TrimSpace(string(b)), nil
 	}
 	b := make([]byte, 16)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("生成访问令牌失败: %w", err)
+	}
 	tok := hex.EncodeToString(b)
 	// 写盘失败必须留痕：否则每次重启都会重新生成令牌，而用户不知道令牌在哪。
 	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
 		log.Printf("[mcp-agent] 生成访问令牌失败（%s 不可写）: %v", p, err)
-		return tok
+		return tok, nil
 	}
 	// 只记录路径，不打印令牌值：插件日志可经面板 API 查看（0644），
 	// 在这里明文输出等于把 Bearer 令牌二次泄露给任何能看日志的人。
 	log.Printf("[mcp-agent] 已生成访问令牌并保存到 %s（令牌值只在「MCP Agent」配置页显示）", p)
-	return tok
+	return tok, nil
 }
 
 // isLoopbackAddr 判断 HTTP 对端是否为回环地址。

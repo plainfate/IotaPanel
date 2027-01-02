@@ -18,6 +18,7 @@ package plugins
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -38,6 +39,10 @@ const (
 	// maxLogBytes 插件日志单文件上限（超限启动时轮转保留一份 .1）
 	maxLogBytes = 20 << 20
 )
+
+// ErrNotRunning 表示停止目标本来就没有在运行。重启、卸载、关闭时可以把它
+// 当成正常情况，其他停止错误则必须向上返回或记录。
+var ErrNotRunning = errors.New("插件未在运行")
 
 // pluginEnvAllowlist 是允许透传给插件进程的宿主环境变量白名单。
 //
@@ -229,6 +234,7 @@ func (m *Manager) Load() {
 			startedAt = t
 		}
 		rt := &Runtime{name: name, port: e.Port, pid: e.PID, bind: bind, startedAt: startedAt, adopted: true}
+		// 取不到启动节拍时保持 0，sameProcess 会退化为进程存活探测。
 		rt.startTick, _ = procStartTick(e.PID)
 		rt.lastUse.Store(time.Now().UnixNano())
 		adopted = append(adopted, rt)
@@ -425,19 +431,24 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
+		if closeErr := logFile.Close(); closeErr != nil {
+			m.log.Warn("关闭插件日志文件失败", "plugin", name, "err", closeErr)
+		}
 		return nil, fmt.Errorf("启动插件进程失败: %w", err)
 	}
 	fmt.Fprintf(logFile, "\n=== [%s] start, port=%d, pid=%d, %s ===\n",
 		name, port, cmd.Process.Pid, time.Now().Format(time.RFC3339))
 	// 子进程已持有自己的句柄副本，父进程这份要立刻关掉，
 	// 否则每次冷启动都泄漏一个 fd（日志轮转也会因此失败）
-	_ = logFile.Close()
+	if err := logFile.Close(); err != nil {
+		m.log.Warn("关闭插件日志文件失败（子进程已启动）", "plugin", name, "err", err)
+	}
 
 	rt := &Runtime{
 		name: name, cmd: cmd, port: port, pid: cmd.Process.Pid, bind: mf.Bind,
 		startedAt: time.Now(), ready: make(chan struct{}),
 	}
+	// 取不到启动节拍时保持 0，sameProcess 会退化为进程存活探测。
 	rt.startTick, _ = procStartTick(rt.pid)
 	rt.lastUse.Store(time.Now().UnixNano())
 
@@ -447,7 +458,9 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 		rt.readyErr = fmt.Errorf("插件启动超时（%v）：%s", readinessTimeout, startupTail(logPath))
 		close(rt.ready)
 		killProc(rt)
-		_ = cmd.Wait()
+		if err := cmd.Wait(); err != nil {
+			m.log.Debug("回收启动超时的插件进程", "plugin", name, "err", err)
+		}
 		return nil, rt.readyErr
 	}
 	// 端口「有人在听」不等于「我们的插件在听」：若插件 bind 失败已退出，而恰好有别的
@@ -457,7 +470,9 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 		rt.readyErr = fmt.Errorf("插件启动后立即退出：%s", startupTail(logPath))
 		close(rt.ready)
 		killProc(rt)
-		_ = cmd.Wait()
+		if err := cmd.Wait(); err != nil {
+			m.log.Debug("回收启动失败的插件进程", "plugin", name, "err", err)
+		}
 		return nil, rt.readyErr
 	}
 	close(rt.ready)
@@ -467,7 +482,9 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 
 // reap 在插件进程退出后清理运行条目。
 func (m *Manager) reap(name string, rt *Runtime) {
-	_ = rt.cmd.Wait()
+	if err := rt.cmd.Wait(); err != nil {
+		m.log.Debug("插件进程退出", "plugin", name, "err", err)
+	}
 	m.mu.Lock()
 	if cur, ok := m.runtimes[name]; ok && cur == rt {
 		delete(m.runtimes, name)
@@ -486,7 +503,7 @@ func (m *Manager) Stop(name string) error {
 	rt, ok := m.runtimes[name]
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("插件未在运行: %s", name)
+		return fmt.Errorf("%w: %s", ErrNotRunning, name)
 	}
 	delete(m.runtimes, name)
 	if rt.timer != nil {
@@ -501,7 +518,9 @@ func (m *Manager) Stop(name string) error {
 
 // Restart 重启插件（保活设置不受影响）。
 func (m *Manager) Restart(name string) error {
-	_ = m.Stop(name)
+	if err := m.Stop(name); err != nil && !errors.Is(err, ErrNotRunning) {
+		return err
+	}
 	_, err := m.Start(name)
 	return err
 }
@@ -567,7 +586,9 @@ func (m *Manager) Shutdown() {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			_ = m.Stop(name)
+			if err := m.Stop(name); err != nil && !errors.Is(err, ErrNotRunning) {
+				m.log.Warn("停止插件失败", "plugin", name, "err", err)
+			}
 		}(n)
 	}
 	wg.Wait()

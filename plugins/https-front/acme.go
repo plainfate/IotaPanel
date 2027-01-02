@@ -52,8 +52,13 @@ const acmeCheckInterval = 6 * time.Hour
 // 因此这里退一步：证书已进入 30 天续期窗口，而观察到的文件指纹与上次相同时，
 // 认为「该续期了却没有新证书」，在 /api/status 里给出中文警告，让用户去查 80 端口与 DNS。
 func watchACMERenewal(cacheDir string, domains []string, state *runtimeState, interval time.Duration) {
+	if interval <= 0 {
+		interval = time.Hour
+	}
 	prev := make(map[string]string) // 域名 -> 上次观察到的证书文件指纹
 	seen := make(map[string]bool)   // 是否已有过一次观察（第一次只能当基线）
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 	for {
 		warn := ""
 		for _, d := range domains {
@@ -74,7 +79,7 @@ func watchACMERenewal(cacheDir string, domains []string, state *runtimeState, in
 			seen[d] = true
 		}
 		state.setWarn(warn)
-		time.Sleep(interval)
+		<-ticker.C
 	}
 }
 

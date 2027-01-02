@@ -43,7 +43,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed web
@@ -83,17 +82,25 @@ func main() {
 		home = "/data/panel"
 	}
 	dir := filepath.Join(home, "etc", "https-front")
-	os.MkdirAll(dir, 0o755)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("[https-front] 创建配置目录失败: %v", err)
+	}
 
 	// 读取配置；不存在则生成默认配置
 	cfgPath := filepath.Join(dir, "config.yaml")
-	cfg := &Config{}
-	if data, err := os.ReadFile(cfgPath); err == nil {
-		_ = yaml.Unmarshal(data, cfg)
-	} else if err := os.WriteFile(cfgPath, []byte(defaultConfigYAML), 0o600); err == nil {
-		log.Printf("已生成默认配置: %s", cfgPath)
+	cfg, exists, err := loadConfigFile(cfgPath)
+	if err != nil {
+		log.Printf("[https-front] 读取配置失败，使用默认配置启动（配置页会显示错误）: %v", err)
+		cfg = &Config{}
 	}
 	normalize(cfg)
+	if !exists {
+		if err := os.WriteFile(cfgPath, []byte(defaultConfigYAML), 0o600); err != nil {
+			log.Printf("[https-front] 生成默认配置失败: %v", err)
+		} else {
+			log.Printf("已生成默认配置: %s", cfgPath)
+		}
+	}
 
 	// ① 配置服务：监听面板分配的 PLUGIN_PORT（满足面板端口就绪探测），
 	//    只提供配置页/API，绝不反代（防止 /p/https-front/ 网关环路）。
@@ -121,9 +128,13 @@ func main() {
 	<-sig
 	log.Println("[https-front] 收到退出信号")
 	if tlsSrv != nil {
-		_ = tlsSrv.Close()
+		if err := tlsSrv.Close(); err != nil {
+			log.Printf("[https-front] 关闭 TLS 服务失败: %v", err)
+		}
 	}
-	_ = statusSrv.Close()
+	if err := statusSrv.Close(); err != nil {
+		log.Printf("[https-front] 关闭配置服务失败: %v", err)
+	}
 }
 
 // runtimeState 记录 TLS 反代服务未能启动/运行异常的原因，供配置页展示。

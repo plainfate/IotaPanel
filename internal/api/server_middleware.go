@@ -338,5 +338,7 @@ button{margin-top:18px;background:#3b82f6;color:#fff;border:0;border-radius:9px;
 <button type="submit">我已知晓风险，继续使用</button></form>
 <div class="hint">此确认只会记录一次；修改监听地址后若仍有风险会重新提示。</div>
 </div></body></html>`
-	_, _ = w.Write([]byte(page))
+	if _, err := w.Write([]byte(page)); err != nil {
+		s.log.Warn("写入明文监听提示页失败", "err", err)
+	}
 }

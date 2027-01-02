@@ -36,7 +36,10 @@ func TestLoadTokenDoesNotLogSecret(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(old)
 
-	tok := loadToken(dir)
+	tok, err := loadToken(dir)
+	if err != nil {
+		t.Fatalf("loadToken: %v", err)
+	}
 	if len(tok) < 16 {
 		t.Fatalf("token too short: %q", tok)
 	}
@@ -47,7 +50,11 @@ func TestLoadTokenDoesNotLogSecret(t *testing.T) {
 		t.Fatalf("日志应记录令牌文件路径: %s", buf.String())
 	}
 	// 已存在的令牌必须复用，否则每次重启都会让客户端配置失效
-	if again := loadToken(dir); again != tok {
+	again, err := loadToken(dir)
+	if err != nil {
+		t.Fatalf("loadToken again: %v", err)
+	}
+	if again != tok {
 		t.Fatalf("token should be reused: %q != %q", tok, again)
 	}
 }

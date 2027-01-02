@@ -390,7 +390,13 @@ func (s *Server) handleSecurityPut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "锁定时间需在 1-1440 分钟之间"})
 		return
 	}
-	_ = s.db.SetSetting("login_fail_limit", strconv.Itoa(req.FailLimit))
-	_ = s.db.SetSetting("login_fail_lock_minutes", strconv.Itoa(req.LockMinutes))
+	if err := s.db.SetSetting("login_fail_limit", strconv.Itoa(req.FailLimit)); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败次数上限失败: " + err.Error()})
+		return
+	}
+	if err := s.db.SetSetting("login_fail_lock_minutes", strconv.Itoa(req.LockMinutes)); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存锁定时间失败: " + err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

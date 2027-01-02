@@ -19,9 +19,11 @@ package plugins
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -108,7 +110,11 @@ func InstallFromEmbed(emb fs.FS, home, name string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpDir) // 成功路径上 tmpDir 已被 rename 走，这里只清理失败残留
+	defer func() { // 成功路径上 tmpDir 已被 rename 走，这里只清理失败残留
+		if err := os.RemoveAll(tmpDir); err != nil {
+			log.Printf("[plugins] 清理安装临时目录失败: %v", err)
+		}
+	}()
 
 	if err := extractPlugin(emb, base, tmpDir, name); err != nil {
 		return err
@@ -123,12 +129,17 @@ func InstallFromEmbed(emb fs.FS, home, name string) error {
 	}
 	if err := os.Rename(tmpDir, dest); err != nil {
 		if backup != "" {
-			_ = os.Rename(backup, dest) // 回滚：宁可回到旧版本，也不留下半个插件
+			if rbErr := os.Rename(backup, dest); rbErr != nil {
+				return fmt.Errorf("安装插件失败: %w；回滚旧版本也失败: %v", err, rbErr)
+			}
+			return fmt.Errorf("安装插件失败（已回滚旧版本）: %w", err)
 		}
-		return fmt.Errorf("安装插件失败（已回滚）: %w", err)
+		return fmt.Errorf("安装插件失败: %w", err)
 	}
 	if backup != "" {
-		_ = os.RemoveAll(backup)
+		if err := os.RemoveAll(backup); err != nil {
+			log.Printf("[plugins] 清理旧版本备份失败（新版本已安装）: %v", err)
+		}
 	}
 	return nil
 }
@@ -160,7 +171,9 @@ func extractPlugin(emb fs.FS, base, target, name string) error {
 				return fmt.Errorf("解压插件二进制失败: %w", err)
 			}
 			raw, err := io.ReadAll(gr)
-			gr.Close()
+			if closeErr := gr.Close(); err == nil {
+				err = closeErr
+			}
 			if err != nil {
 				return err
 			}
@@ -205,7 +218,9 @@ func (m *Manager) Uninstall(name string) error {
 	rt := m.runtimes[name]
 	m.mu.Unlock()
 
-	_ = m.Stop(name)
+	if err := m.Stop(name); err != nil && !errors.Is(err, ErrNotRunning) {
+		return fmt.Errorf("停止插件失败: %w", err)
+	}
 
 	if rt != nil && rt.pid > 0 {
 		waitProcessGone(rt.pid, 5*time.Second)
@@ -213,11 +228,16 @@ func (m *Manager) Uninstall(name string) error {
 
 	dir := filepath.Join(m.Home, "plugins", name)
 	var err error
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
 	for i := 0; i < 10; i++ {
 		if err = os.RemoveAll(dir); err == nil {
 			return nil
 		}
-		time.Sleep(200 * time.Millisecond)
+		if i == 9 {
+			break
+		}
+		<-ticker.C
 	}
 	return err
 }
@@ -225,10 +245,15 @@ func (m *Manager) Uninstall(name string) error {
 // waitProcessGone 轮询等待进程退出（最多 d），用于 Windows 上等待文件锁释放。
 func waitProcessGone(pid int, d time.Duration) {
 	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		if !processAlive(pid) {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		if !time.Now().Before(deadline) {
+			return
+		}
+		<-ticker.C
 	}
 }

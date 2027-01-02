@@ -91,6 +91,8 @@ func handleWS(w http.ResponseWriter, r *http.Request) {
 			[]byte("\r\n\x1b[31m[启动 shell 失败: "+err.Error()+"]\x1b[0m\r\n"))
 		return
 	}
+	// 清理阶段的 Close/Kill/Wait 失败不会改变「连接已结束」的事实；主流程错误已单独处理，
+	// 这里只做尽力回收，避免清理错误掩盖真正的失败原因。
 	defer func() {
 		// 连接结束时关闭 PTY 并回收 shell 进程，避免留下孤儿进程
 		_ = f.Close()

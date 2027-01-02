@@ -309,7 +309,9 @@ func handleUpload(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		_ = os.Chmod(tmp.Name(), 0o644)
+		if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+			log.Printf("[file-manager] 设置上传文件权限失败（%s）: %v", dst, err)
+		}
 		if err := os.Rename(tmp.Name(), dst); err != nil {
 			os.Remove(tmp.Name())
 			writeErr(w, err)

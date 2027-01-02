@@ -27,6 +27,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -197,16 +198,21 @@ func backup(content string) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Join(dataDir, "cron-backups"), 0o755); err != nil {
+		log.Printf("[cron] 创建备份目录失败: %v", err)
 		return
 	}
 	name := filepath.Join(dataDir, "cron-backups", time.Now().Format("20060102-150405")+".crontab.bak")
-	_ = os.WriteFile(name, []byte(content), 0o600)
+	if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+		log.Printf("[cron] 写入 crontab 备份失败（%s）: %v", name, err)
+	}
 	// 只保留最近 N 份，避免无限增长
 	entries, err := os.ReadDir(filepath.Join(dataDir, "cron-backups"))
 	if err != nil || len(entries) <= backupKeepCount {
 		return
 	}
 	for i := 0; i < len(entries)-backupKeepCount; i++ {
-		_ = os.Remove(filepath.Join(dataDir, "cron-backups", entries[i].Name()))
+		if err := os.Remove(filepath.Join(dataDir, "cron-backups", entries[i].Name())); err != nil {
+			log.Printf("[cron] 清理旧备份失败（%s）: %v", entries[i].Name(), err)
+		}
 	}
 }

@@ -177,13 +177,16 @@ func toolListPlugins(_ map[string]any, home string, _ Config, _ *panelClient) (s
 	}
 	pm, pmErr := readPortMap(filepath.Join(home, "etc", "port-map.json"))
 	var out []string
+	var warns []string
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		mf := Manifest{}
 		if b, err := os.ReadFile(filepath.Join(home, "plugins", e.Name(), "manifest.yaml")); err == nil {
-			_ = yaml.Unmarshal(b, &mf)
+			if err := yaml.Unmarshal(b, &mf); err != nil {
+				warns = append(warns, fmt.Sprintf("# 警告: %s 的 manifest.yaml 解析失败: %v", e.Name(), err))
+			}
 		}
 		_, running := pm[e.Name()]
 		out = append(out, fmt.Sprintf("- %s (%s v%s) running=%v", e.Name(), mf.Title, mf.Version, running))
@@ -191,7 +194,10 @@ func toolListPlugins(_ map[string]any, home string, _ Config, _ *panelClient) (s
 	sort.Strings(out)
 	if pmErr != nil {
 		// running 全部是 false 时最容易被误读成「插件都没跑」，必须点明原因
-		out = append([]string{"# 警告: port-map.json 读取失败（" + trimHomePath(home, pmErr.Error()) + "），下面的 running 状态不可信"}, out...)
+		warns = append(warns, "# 警告: port-map.json 读取失败（"+trimHomePath(home, pmErr.Error())+"），下面的 running 状态不可信")
+	}
+	if len(warns) > 0 {
+		out = append(warns, out...)
 	}
 	return strings.Join(out, "\n"), nil
 }

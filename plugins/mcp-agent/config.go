@@ -92,13 +92,32 @@ func loadConfig(home, dir string) Config {
 	p := filepath.Join(dir, configFileName)
 	raw, err := os.ReadFile(p)
 	if err != nil {
-		_ = os.WriteFile(p, []byte(defaultConfig), 0o600)
-		_ = os.Chmod(p, 0o600) // 文件已存在时 WriteFile 不改权限，旧版本可能留下过宽权限
+		if errors.Is(err, os.ErrNotExist) {
+			if writeErr := os.WriteFile(p, []byte(defaultConfig), 0o600); writeErr != nil {
+				log.Printf("[mcp-agent] 生成默认配置失败（%s）: %v", p, writeErr)
+			} else {
+				if chmodErr := os.Chmod(p, 0o600); chmodErr != nil { // 文件已存在时 WriteFile 不改权限
+					log.Printf("[mcp-agent] 收紧默认配置权限失败（%s）: %v", p, chmodErr)
+				}
+				log.Printf("[mcp-agent] 已生成默认配置: %s（填 admin_password 启用写操作）", p)
+			}
+		} else {
+			log.Printf("[mcp-agent] 读取配置失败，使用默认配置: %v", err)
+		}
 		raw = []byte(defaultConfig)
-		log.Printf("[mcp-agent] 已生成默认配置: %s（填 admin_password 启用写操作）", p)
 	}
 	var fc fileConfig
-	_ = yaml.Unmarshal(raw, &fc)
+	if err := yaml.Unmarshal(raw, &fc); err != nil {
+		log.Printf("[mcp-agent] 配置解析失败，使用默认配置: %v", err)
+		raw = []byte(defaultConfig)
+		fc = fileConfig{}
+		if derr := yaml.Unmarshal(raw, &fc); derr != nil {
+			// 默认配置文本本身损坏属于代码错误；至少保证读写工具按默认开启。
+			log.Printf("[mcp-agent] 默认配置解析失败，回退到内置默认开关: %v", derr)
+			fc.EnableRead = true
+			fc.EnableWrite = true
+		}
+	}
 	cfg := configFromFile(home, fc)
 	// 兼容旧配置：文件里没有开关字段时默认开启（避免升级后工具全关）
 	if !bytes.Contains(raw, []byte("enable_read")) {
@@ -213,7 +232,9 @@ func saveConfig(home, dir string, c Config) error {
 	if err := os.WriteFile(p, data, 0o600); err != nil {
 		return fmt.Errorf("写入失败: %w", err)
 	}
-	_ = os.Chmod(p, 0o600) // 老文件可能是 0644：WriteFile 不会收紧已存在文件的权限
+	if err := os.Chmod(p, 0o600); err != nil { // 老文件可能是 0644：WriteFile 不会收紧已存在文件的权限
+		return fmt.Errorf("设置配置文件权限失败: %w", err)
+	}
 	return nil
 }
 
@@ -242,7 +263,9 @@ func migratePlaintextPassword(home, dir string) {
 		log.Printf("[mcp-agent] 明文管理员密码迁移失败（写入）: %v", err)
 		return
 	}
-	_ = os.Chmod(p, 0o600)
+	if err := os.Chmod(p, 0o600); err != nil {
+		log.Printf("[mcp-agent] 收紧配置文件权限失败（%s）: %v", p, err)
+	}
 	log.Printf("[mcp-agent] 已把 config.yaml 里的明文管理员密码迁移为 admin_password_enc（AES-256-GCM），明文已从磁盘移除")
 }
 

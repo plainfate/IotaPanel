@@ -166,15 +166,20 @@ func (s *server) configPath() string {
 }
 
 // ensureConfig 首次启动时写一份带说明的默认配置，让用户知道密码字段是怎么来的。
-func (s *server) ensureConfig() {
+func (s *server) ensureConfig() error {
 	p := s.configPath()
 	if _, err := os.Stat(p); err == nil {
-		return
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
+		return err
 	}
-	_ = os.WriteFile(p, []byte(defaultConfigYAML), 0o600)
+	if err := os.WriteFile(p, []byte(defaultConfigYAML), 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(p, 0o600)
 }
 
 // readFileConfig 读磁盘形态；文件不存在时返回 errNotExist 由调用方决定默认值。
@@ -283,7 +288,9 @@ func (s *server) saveConfig(cfg Config) error {
 	if err := os.WriteFile(p, data, 0o600); err != nil {
 		return fmt.Errorf("写入 %s 失败: %w", configFileName, err)
 	}
-	_ = os.Chmod(p, 0o600) // 老文件可能是 0644，WriteFile 不会收紧已存在文件的权限
+	if err := os.Chmod(p, 0o600); err != nil { // 老文件可能是 0644，WriteFile 不会收紧已存在文件的权限
+		return fmt.Errorf("设置配置文件权限失败: %w", err)
+	}
 	return nil
 }
 
@@ -330,7 +337,9 @@ func (s *server) migratePlaintextPasswords() {
 		logf("明文数据库密码迁移失败（写入）: %v", err)
 		return
 	}
-	_ = os.Chmod(p, 0o600)
+	if err := os.Chmod(p, 0o600); err != nil {
+		logf("收紧配置文件权限失败: %v", err)
+	}
 	logf("已把 %s 里的明文数据库密码迁移为 password_enc（AES-256-GCM），明文已从磁盘移除", configFileName)
 }
 

@@ -101,13 +101,23 @@ func cliUninstall() {
 	}
 	cliStop()
 	if hasSystemd() {
-		_ = runSystemctl("stop")
-		_ = exec.Command("systemctl", "disable", serviceName).Run()
-		_ = os.Remove("/etc/systemd/system/" + serviceName + ".service")
-		_ = exec.Command("systemctl", "daemon-reload").Run()
+		if err := runSystemctl("stop"); err != nil {
+			fmt.Println("警告: 停止 systemd 服务失败:", err)
+		}
+		if err := exec.Command("systemctl", "disable", serviceName).Run(); err != nil {
+			fmt.Println("警告: 禁用 systemd 服务失败:", err)
+		}
+		if err := os.Remove("/etc/systemd/system/" + serviceName + ".service"); err != nil && !os.IsNotExist(err) {
+			fmt.Println("警告: 删除 systemd 单元失败:", err)
+		}
+		if err := exec.Command("systemctl", "daemon-reload").Run(); err != nil {
+			fmt.Println("警告: systemctl daemon-reload 失败:", err)
+		}
 		fmt.Println("已移除 systemd 服务")
 	}
-	_ = os.Remove("/usr/local/bin/panel") // 命令软链
+	if err := os.Remove("/usr/local/bin/panel"); err != nil && !os.IsNotExist(err) {
+		fmt.Println("警告: 删除命令软链失败:", err)
+	}
 	fmt.Printf("✅ 已卸载。数据保留在 %s（彻底删除请执行: rm -rf %s）\n", home, home)
 }
 
@@ -183,7 +193,10 @@ func cliStart() {
 	// /tmp/iotapanel-home 标记误导到错误的安装目录。
 	if os.Getenv("PANEL_HOME") == "" {
 		if home := resolveHome(); home != "" {
-			os.Setenv("PANEL_HOME", home)
+			if err := os.Setenv("PANEL_HOME", home); err != nil {
+				fmt.Println("启动失败: 无法设置 PANEL_HOME:", err)
+				os.Exit(1)
+			}
 		}
 	}
 	// 分离式启动：nohup + 后台运行，输出到日志文件；继承 PANEL_HOME（若有）
@@ -202,12 +215,16 @@ func cliStart() {
 	cmd.Env = os.Environ()
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
+		if closeErr := logFile.Close(); closeErr != nil {
+			fmt.Println("警告: 关闭启动日志失败:", closeErr)
+		}
 		fmt.Println("启动失败:", err)
 		os.Exit(1)
 	}
 	// 子进程已继承自己的句柄副本，父进程这份要关掉，否则每次 start 都漏一个 fd
-	_ = logFile.Close()
+	if err := logFile.Close(); err != nil {
+		fmt.Println("警告: 关闭启动日志失败:", err)
+	}
 	fmt.Println("✅ 已启动（非 systemd，日志:", logPath+"）")
 }
 
@@ -244,7 +261,10 @@ func cliRestart() {
 	// 先读取旧进程的真实 PANEL_HOME（旧进程还在运行时），
 	// 保证重拉的子进程继续使用同一安装目录
 	if home := resolveHome(); home != "" {
-		os.Setenv("PANEL_HOME", home)
+		if err := os.Setenv("PANEL_HOME", home); err != nil {
+			fmt.Println("重启失败: 无法设置 PANEL_HOME:", err)
+			os.Exit(1)
+		}
 	}
 	cliStop()
 	// 旧进程优雅退出（关 HTTP、停插件、落盘 panel.json）可能远超 800ms，
@@ -264,6 +284,8 @@ func waitForPanelExit(timeout time.Duration) bool {
 // waitForPIDsGone 使用给定的 PID 获取函数轮询，便于单元测试注入假进程列表。
 func waitForPIDsGone(getPIDs func() []int, timeout, interval time.Duration) bool {
 	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 	for {
 		if len(getPIDs()) == 0 {
 			return true
@@ -271,7 +293,7 @@ func waitForPIDsGone(getPIDs func() []int, timeout, interval time.Duration) bool
 		if !time.Now().Before(deadline) {
 			return false
 		}
-		time.Sleep(interval)
+		<-ticker.C
 	}
 }
 

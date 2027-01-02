@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // writeFileAtomic 先写同目录临时文件再改名替换，
@@ -66,7 +67,9 @@ func writeFileAtomic(p string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	// Windows 上 Chmod 只影响只读位，失败不影响后续改名，故不视为致命错误
-	_ = os.Chmod(tmpName, mode)
+	if err := os.Chmod(tmpName, mode); err != nil && runtime.GOOS != "windows" {
+		log.Printf("[file-manager] 设置文件权限失败（%s）: %v", p, err)
+	}
 	if err := os.Rename(tmpName, p); err != nil {
 		os.Remove(tmpName)
 		return err

@@ -111,9 +111,13 @@ func Open(home string) (*DB, error) {
 				return nil, fmt.Errorf("解析 panel.json 失败: %w（备份同样损坏: %v）", uerr, uerr2)
 			}
 			corrupt := path + ".corrupt"
-			_ = os.Rename(path, corrupt)
-			d.warn = fmt.Sprintf("panel.json 已损坏，已从备份恢复；损坏文件留存为 %s（原因: %v）",
-				filepath.Base(corrupt), uerr)
+			if renameErr := os.Rename(path, corrupt); renameErr != nil {
+				d.warn = fmt.Sprintf("panel.json 已损坏，已从备份恢复；但损坏文件改名失败（%v），请手动处理（原因: %v）",
+					renameErr, uerr)
+			} else {
+				d.warn = fmt.Sprintf("panel.json 已损坏，已从备份恢复；损坏文件留存为 %s（原因: %v）",
+					filepath.Base(corrupt), uerr)
+			}
 		}
 	} else if data, err := os.ReadFile(path + ".bak"); err == nil {
 		// 主文件缺失：回退到上一份备份

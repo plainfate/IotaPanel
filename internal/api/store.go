@@ -111,7 +111,11 @@ func (s *Server) handleStoreInstallURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 任何一步失败都要清掉临时目录（临时目录不在 plugins/ 下，不会被插件扫描误认）
-	defer os.RemoveAll(tmpDir)
+	defer func() {
+		if err := os.RemoveAll(tmpDir); err != nil {
+			s.log.Warn("清理安装临时目录失败", "path", tmpDir, "err", err)
+		}
+	}()
 
 	pkgWriter, err := os.CreateTemp(tmpRoot, "download-remote-")
 	if err != nil {
@@ -119,8 +123,19 @@ func (s *Server) handleStoreInstallURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pkgPath := pkgWriter.Name()
-	defer os.Remove(pkgPath)
-	defer func() { _ = pkgWriter.Close() }()
+	pkgClosed := false
+	defer func() {
+		if !pkgClosed {
+			if err := pkgWriter.Close(); err != nil {
+				s.log.Warn("关闭下载临时文件失败", "err", err)
+			}
+		}
+	}()
+	defer func() {
+		if err := os.Remove(pkgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.log.Warn("清理下载临时文件失败", "path", pkgPath, "err", err)
+		}
+	}()
 
 	client := newSafeHTTPClient(60 * time.Second)
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, req.URL, nil)
@@ -154,6 +169,7 @@ func (s *Server) handleStoreInstallURL(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "关闭下载文件失败: " + err.Error()})
 		return
 	}
+	pkgClosed = true
 	if wantHash != "" && hex.EncodeToString(hasher.Sum(nil)) != wantHash {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "SHA256 校验失败，包可能被篡改或下载不完整"})
 		return

@@ -58,14 +58,15 @@ func pendingStoreDir() string {
 }
 
 // persistPending 把一次未确认变更写入磁盘（临时文件 + rename 原子替换）。
-func persistPending(p *pending, expiresAt time.Time) {
+// 返回错误时调用方必须告诉用户：内存里的 30 秒回滚仍然有效，但进程崩溃后无法恢复。
+func persistPending(p *pending, expiresAt time.Time) error {
 	dir := pendingStoreDir()
 	if dir == "" || p == nil || p.id == "" {
-		return
+		return nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Printf("[%s] 创建回滚记录目录失败: %v", pluginName, err)
-		return
+		return err
 	}
 	data, err := json.MarshalIndent(persistedPending{
 		ID: p.id, Backend: p.backend, Snap: p.snap, Applied: p.applied,
@@ -73,17 +74,21 @@ func persistPending(p *pending, expiresAt time.Time) {
 	}, "", "  ")
 	if err != nil {
 		log.Printf("[%s] 序列化回滚记录失败: %v", pluginName, err)
-		return
+		return err
 	}
 	tmp := filepath.Join(dir, p.id+".json.tmp")
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		log.Printf("[%s] 写入回滚记录失败: %v", pluginName, err)
-		return
+		return err
 	}
 	if err := os.Rename(tmp, filepath.Join(dir, p.id+".json")); err != nil {
-		_ = os.Remove(tmp)
+		if rmErr := os.Remove(tmp); rmErr != nil && !os.IsNotExist(rmErr) {
+			log.Printf("[%s] 清理回滚记录临时文件失败: %v", pluginName, rmErr)
+		}
 		log.Printf("[%s] 保存回滚记录失败: %v", pluginName, err)
+		return err
 	}
+	return nil
 }
 
 // removePersistedPending 删除已确认/已回滚的记录（不存在不算错误）。
@@ -124,7 +129,9 @@ func (s *server) recoverPending() {
 		var rec persistedPending
 		if err := json.Unmarshal(data, &rec); err != nil || rec.ID == "" {
 			log.Printf("[%s] 回滚记录损坏，已忽略: %s", pluginName, path)
-			_ = os.Rename(path, path+".corrupt")
+			if renameErr := os.Rename(path, path+".corrupt"); renameErr != nil {
+				log.Printf("[%s] 损坏回滚记录改名失败（%s）: %v", pluginName, path, renameErr)
+			}
 			continue
 		}
 		p := &pending{

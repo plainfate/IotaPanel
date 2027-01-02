@@ -162,7 +162,7 @@ func (s *Server) runSetup(username, password string, pluginNames []string) {
 		s.prog.mu.Unlock()
 		// 落库只记「失败」这一事实，不写细节：详情留在进程内存与日志里，
 		// 公开的进度接口因此不会泄露插件名、路径等内部信息。
-		_ = s.db.SetSetting("setup_result", "failed")
+		s.recordSetupResult("failed")
 	}
 
 	// 1. 创建管理员
@@ -199,7 +199,7 @@ func (s *Server) runSetup(username, password string, pluginNames []string) {
 
 	// 结果落库：建号成功后 HasAdmin 立刻为真，带通行证的 /api/setup/status 会被 400 拒掉，
 	// 前端需要一个不泄细节的只读信号来知道「该跳登录页了」。
-	_ = s.db.SetSetting("setup_result", "complete")
+	s.recordSetupResult("complete")
 
 	// 初始化完成：向导令牌用毕即焚（内存 + etc/.env 同步清空），
 	// 避免遗留一枚长期有效的“建号凭证”。
@@ -220,8 +220,25 @@ func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 // 这里只回 {complete, failed} 两个布尔值——不泄露插件名、错误详情、目录路径。
 func (s *Server) handleSetupProgress(w http.ResponseWriter, r *http.Request) {
 	state, _ := s.db.GetSetting("setup_result")
+	prog := s.prog.snapshot()
+	complete := state == "complete"
+	if v, ok := prog["complete"].(bool); ok && v {
+		complete = true
+	}
+	failed := state == "failed"
+	if v, ok := prog["error"].(string); ok && v != "" {
+		failed = true
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"complete": state == "complete",
-		"failed":   state == "failed",
+		"complete": complete,
+		"failed":   failed,
 	})
+}
+
+// recordSetupResult 记录初始化结果。落库失败只记日志：进程内进度仍然准确，
+// handleSetupProgress 会用它兜底，避免向导因为一次写库失败永远卡在「正在安装」。
+func (s *Server) recordSetupResult(state string) {
+	if err := s.db.SetSetting("setup_result", state); err != nil {
+		s.log.Error("记录初始化结果失败", "state", state, "err", err)
+	}
 }

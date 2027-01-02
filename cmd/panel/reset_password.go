@@ -116,7 +116,10 @@ func cliResetPassword() {
 	home := resolveHome()
 	if home != "" {
 		// 固定 PANEL_HOME，确保非 systemd 恢复启动沿用同一安装目录。
-		_ = os.Setenv("PANEL_HOME", home)
+		if err := os.Setenv("PANEL_HOME", home); err != nil {
+			fmt.Fprintln(os.Stderr, "设置 PANEL_HOME 失败:", err)
+			os.Exit(1)
+		}
 	}
 	deps := resetPasswordDeps{
 		hasSystemd: hasSystemd,

@@ -83,8 +83,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// 旧实现只在「单账号达到上限」时才补记 IP 桶，于是攻击者用海量随机用户名喷洒，
 		// 每个键都到不了上限，IP 桶永远不增长——恰好绕开了限流，还让每次尝试都消耗
 		// 一次等价的 PBKDF2 算力（DummyVerify），等于给攻击者送了一个放大器。
-		_, _ = s.guard.recordFail(lockKey, failLimit, lockMin)
-		_, _ = s.guard.recordFail(ipKey, failLimit, lockMin)
+		// recordFail 只改内存中的失败计数，没有 I/O 错误可处理。
+		s.guard.recordFail(lockKey, failLimit, lockMin)
+		s.guard.recordFail(ipKey, failLimit, lockMin)
 	}
 
 	u, err := s.db.GetUserByName(req.Username)
@@ -98,7 +99,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !auth.VerifyPassword(req.Password, u.Salt, u.PasswordHash) {
 		locked, _ := s.guard.recordFail(lockKey, failLimit, lockMin)
-		_, _ = s.guard.recordFail(ipKey, failLimit, lockMin)
+		s.guard.recordFail(ipKey, failLimit, lockMin)
 		if locked {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{
 				"error": fmt.Sprintf("密码错误次数过多，该账号已锁定 %d 分钟（可用其他来源或等待自动解锁）", lockMin),
@@ -114,8 +115,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 旧格式哈希（低迭代次数）登录成功后自动升级到当前参数，用户无感知
 	if auth.NeedsRehash(u.Salt) {
 		if salt2, hash2, err := auth.HashPassword(req.Password); err == nil {
-			_ = s.db.UpdatePassword(u.Username, hash2, salt2)
-			s.log.Info("password hash upgraded", "username", u.Username)
+			if err := s.db.UpdatePassword(u.Username, hash2, salt2); err != nil {
+				s.log.Warn("升级密码哈希失败（不影响本次登录）", "username", u.Username, "err", err)
+			} else {
+				s.log.Info("password hash upgraded", "username", u.Username)
+			}
 		}
 	}
 
@@ -154,11 +158,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "登录状态保存失败，请检查磁盘空间与权限"})
 		return
 	}
-	_ = s.db.UpdateLastLogin(u.Username)
+	if err := s.db.UpdateLastLogin(u.Username); err != nil {
+		s.log.Warn("更新最后登录时间失败", "username", u.Username, "err", err)
+	}
 
 	// 单账号单会话：新登录立即踢掉该账号的其他会话（API 会话不参与互踢）
 	if !req.API {
-		if revoked, _ := s.db.RevokeOtherSessions(u.Username, sess.JTI); revoked > 0 {
+		revoked, err := s.db.RevokeOtherSessions(u.Username, sess.JTI)
+		if err != nil {
+			s.log.Warn("踢掉旧会话失败", "username", u.Username, "err", err)
+		} else if revoked > 0 {
 			s.log.Info("single-session: 踢掉旧会话", "username", u.Username, "revoked", revoked)
 		}
 	}
@@ -182,7 +191,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // 也能按令牌指纹吊销对应的服务端记录（否则"退出登录"只是摆设）。
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
-		_ = s.db.RevokeSessionByTokenHash(sha256Hex(c.Value))
+		if err := s.db.RevokeSessionByTokenHash(sha256Hex(c.Value)); err != nil {
+			s.log.Warn("退出登录时吊销服务端会话失败", "err", err)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.CookieName, Value: "", Path: "/", HttpOnly: true, MaxAge: -1,
@@ -439,7 +450,9 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	}
 	portMap := map[string]any{}
 	if data, err := os.ReadFile(filepath.Join(s.cfg.Home, "etc", "port-map.json")); err == nil {
-		_ = json.Unmarshal(data, &portMap)
+		if err := json.Unmarshal(data, &portMap); err != nil {
+			s.log.Warn("解析端口映射失败，设置页将显示空映射", "err", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":              config.Version,

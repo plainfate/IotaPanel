@@ -104,7 +104,10 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 	}
 	s.rolls.add(p)
 	s.armRollback(p)
-	persistPending(p, p.at.Add(rollbackWindow))
+	warnings := append([]string{}, out.Warnings...)
+	if err := persistPending(p, p.at.Add(rollbackWindow)); err != nil {
+		warnings = append(warnings, "回滚记录落盘失败（插件崩溃后可能无法自动回滚）: "+err.Error())
+	}
 
 	audit(r, planAction(req.Op), planLevel(req.Op), out.Rule.auditTarget(), "ok",
 		"backend="+be.Name()+"；命令："+clip(strings.Join(displayCommands(all), " && "), 240))
@@ -113,7 +116,7 @@ func (s *server) handleApply(w http.ResponseWriter, r *http.Request) {
 		RollbackID: id,
 		ExpiresIn:  int(rollbackWindow / time.Second),
 		Commands:   displayCommands(all),
-		Warnings:   out.Warnings,
+		Warnings:   warnings,
 	})
 }
 
@@ -291,7 +294,9 @@ func (s *server) handleDefaultPolicy(w http.ResponseWriter, r *http.Request) {
 	p := &pending{id: id, backend: be.Name(), snap: snap, applied: managed, target: target, level: "destructive", at: time.Now()}
 	s.rolls.add(p)
 	s.armRollback(p)
-	persistPending(p, p.at.Add(rollbackWindow))
+	if err := persistPending(p, p.at.Add(rollbackWindow)); err != nil {
+		warnings = append(warnings, "回滚记录落盘失败（插件崩溃后可能无法自动回滚）: "+err.Error())
+	}
 
 	audit(r, "policy.update", "destructive", target, "ok",
 		"backend="+be.Name()+"；SSH 端口="+sshPort+"；命令："+clip(strings.Join(displayCommands(all), " && "), 240))

@@ -56,11 +56,11 @@ func configHandler(home, dir, cfgPath string, state *runtimeState) http.Handler 
 		w.Write(data)
 	})
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
-		cfg := &Config{}
-		if data, err := os.ReadFile(cfgPath); err == nil {
-			_ = yaml.Unmarshal(data, cfg)
+		cfg, _, err := loadConfigFile(cfgPath)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取配置失败: " + redactPaths(err.Error(), home, dir)})
+			return
 		}
-		normalize(cfg)
 		writeJSON(w, http.StatusOK, cfg)
 	})
 	mux.HandleFunc("POST /api/config", func(w http.ResponseWriter, r *http.Request) {
@@ -88,11 +88,11 @@ func configHandler(home, dir, cfgPath string, state *runtimeState) http.Handler 
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		cfg := &Config{}
-		if data, err := os.ReadFile(cfgPath); err == nil {
-			_ = yaml.Unmarshal(data, cfg)
+		cfg, _, err := loadConfigFile(cfgPath)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取配置失败: " + redactPaths(err.Error(), home, dir)})
+			return
 		}
-		normalize(cfg)
 		env := readPanelEnv(home)
 		expiry, daysLeft := certInfo(dir, cfg)
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -110,17 +110,17 @@ func configHandler(home, dir, cfgPath string, state *runtimeState) http.Handler 
 	})
 	// 一键收紧：把面板监听改成仅本机 + 开启受信反代（写入面板 etc/.env，随后页面触发面板重启）
 	mux.HandleFunc("POST /api/panel-setup", func(w http.ResponseWriter, r *http.Request) {
-		cfg := &Config{}
-		if data, err := os.ReadFile(cfgPath); err == nil {
-			_ = yaml.Unmarshal(data, cfg)
+		cfg, _, err := loadConfigFile(cfgPath)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取配置失败: " + redactPaths(err.Error(), home, dir)})
+			return
 		}
-		normalize(cfg)
-		host, port, err := net.SplitHostPort(cfg.PanelAddr)
+		_, port, err := net.SplitHostPort(cfg.PanelAddr)
 		if err != nil || port == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "面板地址格式无效（应为 host:port）"})
 			return
 		}
-		_ = host // 一律收敛到回环，保证对外只有 HTTPS
+		// 一律收敛到回环，保证对外只有 HTTPS
 		listenAddr := "127.0.0.1:" + port
 		if err := setPanelEnv(home, map[string]string{
 			"LISTEN_ADDR":       listenAddr,
@@ -133,6 +133,25 @@ func configHandler(home, dir, cfgPath string, state *runtimeState) http.Handler 
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "listen_addr": listenAddr})
 	})
 	return mux
+}
+
+// loadConfigFile 读取并规范化配置文件。
+// 文件不存在返回 (零值配置, false, nil)，由调用方决定是否写默认配置；
+// 文件存在但读/解析失败必须返回错误，不能静默用默认值覆盖用户配置。
+func loadConfigFile(path string) (*Config, bool, error) {
+	cfg := &Config{}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, false, nil
+		}
+		return nil, false, err
+	}
+	if err := yaml.Unmarshal(data, cfg); err != nil {
+		return nil, true, fmt.Errorf("解析配置失败: %w", err)
+	}
+	normalize(cfg)
+	return cfg, true, nil
 }
 
 // normalize 补默认值；未知模式回退 selfsigned（不致命，保证配置页始终可用）。

@@ -137,7 +137,10 @@ func Load() (*Config, error) {
 func EnsureSetupToken(home string) (string, error) {
 	fileVars := parseEnvFile(filepath.Join(home, "etc", ".env"))
 	if fileVars["PANEL_SETUP_DONE"] == "1" {
-		_ = SetEnvVar(home, "PANEL_SETUP_DONE", "") // 重新初始化：撤掉标记
+		// 重新初始化：撤掉标记。撤不掉就返回错误，避免向导令牌与标记状态不一致。
+		if err := SetEnvVar(home, "PANEL_SETUP_DONE", ""); err != nil {
+			return "", err
+		}
 	} else if v := os.Getenv("PANEL_SETUP_TOKEN"); v != "" {
 		return v, nil
 	} else if v := fileVars["PANEL_SETUP_TOKEN"]; v != "" {

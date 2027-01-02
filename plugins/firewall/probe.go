@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -46,13 +47,17 @@ func saveSnapshot(id string, snap snapshot) {
 	}
 	dir := filepath.Join(stateDir, "snapshots")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("[%s] 创建快照目录失败: %v", pluginName, err)
 		return
 	}
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
+		log.Printf("[%s] 序列化快照失败: %v", pluginName, err)
 		return
 	}
-	_ = os.WriteFile(filepath.Join(dir, id+".json"), data, 0o600)
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), data, 0o600); err != nil {
+		log.Printf("[%s] 写入快照失败（%s）: %v", pluginName, id, err)
+	}
 }
 
 // current 用缓存里的探测结果（页面轮询状态时用）。

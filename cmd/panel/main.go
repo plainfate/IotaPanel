@@ -71,7 +71,9 @@ func syncPluginsFromDir(home string, database *db.DB, logger *slog.Logger) {
 			continue
 		}
 		if mf.Keepalive {
-			_ = database.SetKeepalive(name, true)
+			if err := database.SetKeepalive(name, true); err != nil {
+				logger.Warn("设置插件保活失败", "plugin", name, "err", err)
+			}
 		}
 		logger.Info("自动登记插件（拷贝即安装）", "plugin", name, "version", mf.Version)
 	}
@@ -118,12 +120,18 @@ func main() {
 
 	// 核心日志同时写入 logs/panel.log（规格书目录结构）；启动时若超 20MB 则轮转保留一份 .1
 	logDir := filepath.Join(cfg.Home, "logs")
-	os.MkdirAll(logDir, 0o755)
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		logger.Warn("创建日志目录失败，将只写终端", "err", err)
+	}
 	if fi, err := os.Stat(filepath.Join(logDir, "panel.log")); err == nil && fi.Size() > 20<<20 {
-		_ = os.Rename(filepath.Join(logDir, "panel.log"), filepath.Join(logDir, "panel.log.1"))
+		if err := os.Rename(filepath.Join(logDir, "panel.log"), filepath.Join(logDir, "panel.log.1")); err != nil {
+			logger.Warn("轮转核心日志失败", "err", err)
+		}
 	}
 	if f, err := os.OpenFile(filepath.Join(logDir, "panel.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		logger = slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), &slog.HandlerOptions{Level: slog.LevelInfo}))
+	} else {
+		logger.Warn("打开核心日志文件失败，将只写终端", "err", err)
 	}
 
 	// 记录安装目录标记：非 systemd 环境下 `panel start` 用它恢复 PANEL_HOME
@@ -192,7 +200,9 @@ func main() {
 		// os.Exit 不会执行 defer，数据的最后一次写入必须在这里显式完成，
 		// 否则「改完设置就重启」会丢掉刚保存的设置。
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = httpSrv.Shutdown(ctx)
+		if err := httpSrv.Shutdown(ctx); err != nil {
+			logger.Warn("HTTP 服务优雅关闭失败", "err", err)
+		}
 		cancel()
 		mgr.Shutdown() // 仅停止非保活插件；保活插件进程保留，重启后复用端口
 		if err := database.Close(); err != nil {

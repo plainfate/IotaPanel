@@ -188,7 +188,9 @@ func main() {
 		bind = "127.0.0.1"
 	}
 	srv := newServer(execRunner{}, home)
-	srv.ensureConfig()
+	if err := srv.ensureConfig(); err != nil {
+		logf("初始化默认配置失败: %v", err)
+	}
 	// 明文密码在启动时就地加密：不等「用户下次点保存」，
 	// 手工改过配置的机器可能一年都不会再点那次保存。
 	srv.migratePlaintextPasswords()
