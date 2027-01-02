@@ -3,6 +3,17 @@
 本文件记录 IotaPanel 的版本变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 `主版本.次版本.修订号`。
 
+## [0.4.0-beta.1] - 2027-01-02
+
+### 变更（Changed）
+
+- **单进程多插件（Single-process multi-plugin）**：10 个官方插件（hello / cron / database / docker / file-manager / firewall / https-front / mcp-agent / resource-monitor / terminal）由独立 `package main` 子进程改为可导入的 Go 插件包，暴露 `Handler() http.Handler`，全部链接进 `panel` 二进制。
+  - `internal/plugins` 新增内置插件注册表（`builtin.go`）与进程内启动路径（`launchInProc`）：插件在面板进程内以 `net/http` 监听分配到的回环端口（同一 PID = 面板 PID），网关 / 菜单 / 端口池 / 空闲退出 / 保活逻辑保持原接口。
+  - 启动方式仍为按需：冷启动只调用 handler 构造函数并挂载监听，空闲退出改为关闭进程内 server，不再 `exec` 子进程。
+  - `build.sh` 不再编译 10 个插件二进制，只把 manifest 拷进内嵌包：`bin/panel` 体积由 ~18MB 降到 ~11MB。
+  - 非内置的第三方插件（manifest 带 `command`）仍保留原有子进程执行路径以兼容。
+  - 测试：新增 `internal/plugins/builtin_test.go`（进程内启动、共享 PID、停止后不再响应）；全部 `go test ./...` 通过。
+
 ## [0.5.1] - 2027-01-01
 
 ### 新增（Added）

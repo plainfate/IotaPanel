@@ -16,7 +16,7 @@
 
 //go:build linux
 
-package main
+package plugin
 
 import (
 	"net/http"

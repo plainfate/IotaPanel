@@ -116,6 +116,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	// 单进程多插件模式：进程内插件通过 PANEL_HOME 定位数据目录，必须在任何插件启动前注入。
+	_ = os.Setenv("PANEL_HOME", cfg.Home)
+
 	// 核心日志同时写入 logs/panel.log（规格书目录结构）；启动时若超 20MB 则轮转保留一份 .1
 	logDir := filepath.Join(cfg.Home, "logs")
 	os.MkdirAll(logDir, 0o755)

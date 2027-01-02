@@ -16,7 +16,7 @@
 
 //go:build unix
 
-package main
+package plugin
 
 import "syscall"
 

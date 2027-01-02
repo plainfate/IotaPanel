@@ -23,7 +23,7 @@
 //   - 全程 exec.Command 传参数数组，任何用户输入都不拼进 shell 字符串；
 //   - 不提供 docker system prune / 一键清理：清理只能逐条删除，且删除必须输入目标名；
 //   - 长耗时命令（拉镜像、compose up）走后台任务 + 轮询，否则会被面板网关的 30 秒首字节超时掐断。
-package main
+package plugin
 
 import (
 	"context"
@@ -949,14 +949,12 @@ func (s *server) routes() http.Handler {
 	return mux
 }
 
-func main() {
-	port := os.Getenv("PLUGIN_PORT")
-	bind := os.Getenv("PLUGIN_BIND")
-	if bind == "" {
-		bind = "127.0.0.1"
-	}
-	if port == "" {
-		log.Fatalf("[%s] 缺少 PLUGIN_PORT（应由面板注入）", pluginName)
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
+	if panelHome() == "" {
+		if h := os.Getenv("PANEL_HOME"); h != "" {
+			setPanelHome(h)
+		}
 	}
 	path, _ := exec.LookPath("docker")
 	srv := &server{
@@ -964,24 +962,9 @@ func main() {
 		composeDir: composeRoot(panelHome()),
 		jobs:       newJobStore(),
 	}
-
-	addr := net.JoinHostPort(bind, port)
-	httpSrv := &http.Server{Addr: addr, Handler: srv.routes(), ReadHeaderTimeout: 10 * time.Second}
-	log.Printf("[%s] 就绪: %s（docker: %q，compose 探测中，compose 目录: %s，面板目录: %s）",
-		pluginName, addr, path, srv.composeDir, panelHome())
-	// compose 形态异步探测：老发行版只有 Python 版 docker-compose，它的 `version`
-	// 启动就要几秒（本机实测约 3.8s），串行放在监听前会拖过面板 6 秒的冷启动就绪窗口，
-	// 导致整个插件被判启动失败。先监听、再探测，探测完成前按 v2 处理。
 	go func() {
 		kind, v1 := detectCompose(path)
 		setComposeCmd(kind, v1)
-		composeHow := "docker compose"
-		if kind == composeV1 {
-			composeHow = v1
-		}
-		log.Printf("[%s] compose 形态已确定: %s", pluginName, composeHow)
 	}()
-	if err := httpSrv.ListenAndServe(); err != nil {
-		log.Fatalf("[%s] 监听失败: %v", pluginName, err)
-	}
+	return srv.routes()
 }

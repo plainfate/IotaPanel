@@ -25,7 +25,7 @@
 //     审计里的命令清单用的是同一份数据，不存在「预览一套、执行另一套」。
 //   - 任何写操作都先快照 + 30 秒倒计时，不确认就自动恢复：
 //     防火墙改错会直接把自己关在门外，靠人点确认不保险，得有时间兜底。
-package main
+package plugin
 
 import (
 	"bytes"
@@ -1035,14 +1035,12 @@ func (s *server) routes() http.Handler {
 	return mux
 }
 
-func main() {
-	port := os.Getenv("PLUGIN_PORT")
-	bind := os.Getenv("PLUGIN_BIND")
-	if bind == "" {
-		bind = "127.0.0.1"
-	}
-	if port == "" {
-		log.Fatalf("[%s] 缺少 PLUGIN_PORT（应由面板注入）", pluginName)
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
+	if panelHome == "" {
+		panelHome = os.Getenv("PANEL_HOME")
+		auditDir = dirUnderPanel("logs")
+		stateDir = dirUnderPanel(filepath.Join("etc", "firewall"))
 	}
 	srv := &server{
 		run:   execRunner{},
@@ -1050,14 +1048,7 @@ func main() {
 		store: &ruleStore{dir: stateDir},
 		rolls: newRollbackStore(),
 	}
-	// 恢复上次进程留下的未确认变更：过期的立即回滚，未过期的重新武装计时器。
 	srv.recoverPending()
-	// 启动时先探一次并打日志：页面说「没有防火墙」时，日志里能立刻看到我们找过什么。
-	pr := srv.probe.get(context.Background(), srv.run)
-	addr := net.JoinHostPort(bind, port)
-	log.Printf("[%s] 就绪: %s（后端: %s，面板目录: %s）", pluginName, addr, kindText(pr.Kind), panelHome)
-	httpSrv := &http.Server{Addr: addr, Handler: srv.routes(), ReadHeaderTimeout: 10 * time.Second}
-	if err := httpSrv.ListenAndServe(); err != nil {
-		log.Fatalf("[%s] 监听失败: %v", pluginName, err)
-	}
+	_ = srv.probe.get(context.Background(), srv.run)
+	return srv.routes()
 }

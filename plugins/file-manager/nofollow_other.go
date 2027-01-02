@@ -16,7 +16,7 @@
 
 //go:build !unix
 
-package main
+package plugin
 
 // oNoFollow 在 Windows 等平台没有可直接使用的等价语义。
 //

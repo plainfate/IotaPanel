@@ -16,7 +16,7 @@
 
 //go:build !linux && !darwin && !windows
 
-package main
+package plugin
 
 import "net/http"
 

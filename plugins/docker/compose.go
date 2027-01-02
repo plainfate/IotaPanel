@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package plugin
 
 // 本文件只管 compose 项目：扫目录、白名单校验、解析 `compose ps` 的结果。
 //

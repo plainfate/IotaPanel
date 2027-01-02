@@ -26,7 +26,7 @@
 // 注意：前端页面里的 AJAX 一律使用【相对路径】api/...，
 //
 //	经面板网关转发后即为 /p/<插件名>/api/...（绝对路径会打到面板 404）。
-package main
+package plugin
 
 import (
 	"embed"
@@ -38,13 +38,10 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
-	"syscall"
-	"time"
 )
 
 //go:embed web
@@ -67,46 +64,25 @@ const (
 // errOutOfRange 表示请求路径越出 FM_ROOT（含符号链接指向根外）。
 var errOutOfRange = errors.New("路径越界")
 
-func main() {
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
 	root = cleanRoot(envOr("FM_ROOT", string(filepath.Separator)))
-	port := os.Getenv("PLUGIN_PORT")
-	bind := envOr("PLUGIN_BIND", "127.0.0.1")
-	if port == "" {
-		port = "19001" // 手动运行时使用默认端口
-	}
-
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", handleIndex)                      // 前端页面
-	mux.HandleFunc("GET /api/info", handleInfo)               // 根目录与平台信息
-	mux.HandleFunc("GET /api/list", handleList)               // 目录列表
-	mux.HandleFunc("GET /api/read", handleRead)               // 读取文本文件（预览/编辑）
-	mux.HandleFunc("POST /api/write", handleWrite)            // 保存文本文件
-	mux.HandleFunc("GET /api/download", handleDownload)       // 下载文件
-	mux.HandleFunc("POST /api/upload", handleUpload)          // 上传文件（流式）
-	mux.HandleFunc("POST /api/mkdir", handleMkdir)            // 新建目录
-	mux.HandleFunc("POST /api/rename", handleRename)          // 重命名
-	mux.HandleFunc("POST /api/delete", handleDelete)          // 删除文件/目录
-	mux.HandleFunc("POST /api/delete-batch", handleDeleteAll) // 批量删除
-	mux.HandleFunc("POST /api/copy", handleCopy)              // 复制到目标目录
-	mux.HandleFunc("POST /api/move", handleMove)              // 移动到目标目录
-	mux.HandleFunc("GET /api/disks", handleDisks)             // 挂载磁盘列表（平台实现见 disks_*.go）
-
-	addr := bind + ":" + port
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-
-	// 优雅退出：收到 SIGTERM（面板停止/空闲退出）时关闭 HTTP 服务
-	go func() {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-		<-sig
-		log.Printf("[file-manager] 收到退出信号，正在关闭")
-		server.Close()
-	}()
-
-	log.Printf("[file-manager] listening on %s, root=%s", addr, root)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	mux.HandleFunc("GET /", handleIndex)
+	mux.HandleFunc("GET /api/info", handleInfo)
+	mux.HandleFunc("GET /api/list", handleList)
+	mux.HandleFunc("GET /api/read", handleRead)
+	mux.HandleFunc("POST /api/write", handleWrite)
+	mux.HandleFunc("GET /api/download", handleDownload)
+	mux.HandleFunc("POST /api/upload", handleUpload)
+	mux.HandleFunc("POST /api/mkdir", handleMkdir)
+	mux.HandleFunc("POST /api/rename", handleRename)
+	mux.HandleFunc("POST /api/delete", handleDelete)
+	mux.HandleFunc("POST /api/delete-batch", handleDeleteAll)
+	mux.HandleFunc("POST /api/copy", handleCopy)
+	mux.HandleFunc("POST /api/move", handleMove)
+	mux.HandleFunc("GET /api/disks", handleDisks)
+	return mux
 }
 
 // cleanRoot 把配置的根目录规整为绝对路径（Windows 下 "/" 会落到当前驱动器根）。

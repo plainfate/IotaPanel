@@ -46,16 +46,9 @@ if [ "$TARGET_OS" = "windows" ]; then
 fi
 for p in $PLUGINS; do
   [ -d "plugins/$p" ] || { echo "跳过不存在的插件: $p"; continue; }
-  echo "[2/4] 编译并压缩插件: $p"
-  mkdir -p "internal/embed/plugins/$p/bin"
-  (cd "plugins/$p" && "$GO" build -trimpath -ldflags="-s -w" -o "../../internal/embed/plugins/$p/bin/$p$BINEXT" .)
-  gzip -9 -k -f "internal/embed/plugins/$p/bin/$p$BINEXT"
-  rm -f "internal/embed/plugins/$p/bin/$p$BINEXT"   # 只保留 .gz，核心安装时解压
+  echo "[2/4] 登记内置插件: $p（单进程模式：随 panel 二进制编译，不再生成独立插件二进制）"
+  mkdir -p "internal/embed/plugins/$p"
   cp "plugins/$p/manifest.yaml" "internal/embed/plugins/$p/manifest.yaml"
-  if [ -n "$BINEXT" ]; then
-    # 只改「command: bin/<name>」这一行的后缀，保留行尾注释
-    sed -i -E "s#^(command:[[:space:]]*bin/${p})([[:space:]]|\$)#\1${BINEXT}\2#" "internal/embed/plugins/$p/manifest.yaml"
-  fi
 done
 
 # 编译面板核心

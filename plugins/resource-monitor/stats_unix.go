@@ -20,7 +20,7 @@
 //
 // syscall.Statfs 与 syscall.Statfs_t 只有 Unix 才有，Windows 上不存在，
 // 因此拆到本文件（!windows）与 stats_windows.go（windows），保证三平台均可编译。
-package main
+package plugin
 
 import "syscall"
 

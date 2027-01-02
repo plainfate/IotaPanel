@@ -31,22 +31,20 @@
 // 注意：前端页面里的 AJAX 一律使用【相对路径】api/...，
 //
 //	经面板网关转发后即为 /p/<插件名>/api/...。
-package main
+package plugin
 
 import (
 	"bufio"
 	"embed"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"os"
-	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -190,33 +188,15 @@ func snapshot() *Stats {
 	return &Stats{}
 }
 
-func main() {
-	port := os.Getenv("PLUGIN_PORT")
-	bind := envOr("PLUGIN_BIND", "127.0.0.1")
-	if port == "" {
-		port = "19002"
-	}
+var samplerOnce sync.Once
 
-	// 先启动后台采样，再对外提供服务：首个请求即可拿到内存/磁盘等即时指标
-	startSampler()
-
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
+	samplerOnce.Do(startSampler)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", handleIndex)          // 监控页面
-	mux.HandleFunc("GET /api/stats", handleStats) // 统计数据 JSON（读快照）
-
-	addr := bind + ":" + port
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-		<-sig
-		log.Printf("[resource-monitor] 收到退出信号，正在关闭")
-		server.Close()
-	}()
-	log.Printf("[resource-monitor] listening on %s（采样间隔 %s）", addr, sampleInterval)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	mux.HandleFunc("GET /", handleIndex)
+	mux.HandleFunc("GET /api/stats", handleStats)
+	return mux
 }
 
 // startSampler 立即采样一次，然后启动后台定时采样循环

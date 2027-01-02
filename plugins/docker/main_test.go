@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package plugin
 
 // 这一层测试守的是四件最容易出人命的事：
 //   1. 生成的 docker 命令逐字正确（plan* 与执行分离，测试里绝不真的调用 docker）；

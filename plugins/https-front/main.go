@@ -27,7 +27,7 @@
 //
 // 配置：<安装目录>/etc/https-front/config.yaml（配置页保存后由插件自动写回）
 // 参考实现：Caddy / golang.org/x/crypto/acme/autocert 的 ACME 处理方式。
-package main
+package plugin
 
 import (
 	"crypto/ecdsa"
@@ -48,13 +48,11 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
@@ -92,15 +90,15 @@ mode: selfsigned           # selfsigned | cert | acme
 acme_http_addr: ":80"      # HTTP-01 挑战端口（需公网 80 可达且未被占用）
 `
 
-func main() {
+// Handler returns the plugin HTTP handler and starts the TLS reverse proxy
+// (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
 	home := os.Getenv("PANEL_HOME")
 	if home == "" {
 		home = "/data/panel"
 	}
 	dir := filepath.Join(home, "etc", "https-front")
 	os.MkdirAll(dir, 0o755)
-
-	// 读取配置；不存在则生成默认配置
 	cfgPath := filepath.Join(dir, "config.yaml")
 	cfg := &Config{}
 	if data, err := os.ReadFile(cfgPath); err == nil {
@@ -109,36 +107,28 @@ func main() {
 		log.Printf("已生成默认配置: %s", cfgPath)
 	}
 	normalize(cfg)
-
-	// ① 配置服务：监听面板分配的 PLUGIN_PORT（满足面板端口就绪探测），
-	//    只提供配置页/API，绝不反代（防止 /p/https-front/ 网关环路）。
-	port := os.Getenv("PLUGIN_PORT")
-	if port == "" {
-		port = "19005"
-	}
-	bind := envOr("PLUGIN_BIND", "127.0.0.1")
 	state := newRuntimeState(home, dir)
-	statusSrv := &http.Server{Addr: bind + ":" + port, Handler: configHandler(home, dir, cfgPath, state), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		log.Printf("[https-front] 配置服务就绪: %s（面板侧边栏「HTTPS 网关」可配置）", statusSrv.Addr)
-		if err := statusSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("[https-front] 配置服务异常: %v", err)
-		}
-	}()
-
-	// ② TLS 反代服务：启动失败只记日志不退出（保持配置页可修复）。
-	//    失败原因同时写入 state，配置页会把它显示出来，用户不必翻容器日志。
 	tlsSrv := startTLS(dir, cfg, state)
+	tlsStopMu.Lock()
+	tlsToStop = tlsSrv
+	tlsStopMu.Unlock()
+	return configHandler(home, dir, cfgPath, state)
+}
 
-	// 优雅退出
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
-	log.Println("[https-front] 收到退出信号")
-	if tlsSrv != nil {
-		_ = tlsSrv.Close()
+var (
+	tlsStopMu sync.Mutex
+	tlsToStop *http.Server
+)
+
+// Stop closes the TLS reverse-proxy listener when the panel stops this plugin.
+func Stop() {
+	tlsStopMu.Lock()
+	s := tlsToStop
+	tlsToStop = nil
+	tlsStopMu.Unlock()
+	if s != nil {
+		_ = s.Close()
 	}
-	_ = statusSrv.Close()
 }
 
 // runtimeState 记录 TLS 反代服务未能启动/运行异常的原因，供配置页展示。

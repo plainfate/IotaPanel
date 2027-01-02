@@ -21,45 +21,24 @@
 // 插件仍可任意语言编写（manifest.command 指向任何可执行文件/脚本）。
 //
 // 本插件同时演示面板核心注入的环境变量（PLUGIN_PORT / PANEL_HOME 等）。
-package main
+package plugin
 
 import (
 	"embed"
 	"encoding/json"
-	"log"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
-	"time"
 )
 
 //go:embed web
 var webFS embed.FS
 
-func main() {
-	port := os.Getenv("PLUGIN_PORT")
-	bind := envOr("PLUGIN_BIND", "127.0.0.1")
-	if port == "" {
-		port = "19003" // 手动运行时使用默认端口
-	}
-
+// Handler returns the plugin HTTP handler; in single-process mode the panel hosts it in-process.
+func Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleIndex)
-	mux.HandleFunc("GET /api/info", handleInfo) // 展示面板注入的环境变量
-
-	addr := bind + ":" + port
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-		<-sig
-		server.Close()
-	}()
-	log.Printf("[hello] listening on %s", addr)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	mux.HandleFunc("GET /api/info", handleInfo)
+	return mux
 }
 
 // handleIndex 返回内嵌演示页面。

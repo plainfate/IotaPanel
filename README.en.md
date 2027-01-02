@@ -16,10 +16,15 @@
 
 ## What it is
 
-IotaPanel is a **microkernel** application framework for Linux servers: one small Go binary plus
-plugins that run as peer processes. The core owns exactly three things — user authentication, the
-reverse proxy gateway and plugin process management. File management, monitoring, a web terminal,
-an MCP agent: all of that is a plugin, and the core implements none of it.
+IotaPanel is a **microkernel** application framework for Linux servers: one small Go binary with
+plugins hosted in a single process. The core owns exactly three things — user authentication, the
+reverse proxy gateway and plugin scheduling. File management, monitoring, a web terminal, an MCP
+agent: all of that is a plugin, and the core implements none of it.
+
+Starting with **0.4.0-beta.1**, the 10 official plugins are linked into the `panel` binary and
+served as in-process HTTP handlers — **one process hosts multiple plugins**, with no per-plugin
+child processes. Third-party plugins with a `manifest.command` can still run as external
+processes in compatibility mode.
 
 Each plugin is an independent process on its own port, spawned by the core and reachable only
 through it. The two sides communicate over environment variables and a port map file — no shared

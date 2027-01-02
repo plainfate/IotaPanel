@@ -23,7 +23,7 @@
 //   - 查询默认只读，写模式必须显式切换，破坏性语句还要输入目标库名；
 //   - 所有系统命令都经过 runner 接口，测试里换成假实现——
 //     开发机（Windows）上没有 mysql/apt/systemctl，真跑只会在真实服务器上造成破坏。
-package main
+package plugin
 
 import (
 	"crypto/aes"

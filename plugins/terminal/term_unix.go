@@ -20,7 +20,7 @@
 //
 // github.com/creack/pty 依赖 unix 的伪终端接口，Windows 上既不能编译也不能工作，
 // 因此所有 PTY 代码都放在本文件；Windows 侧见 term_windows.go。
-package main
+package plugin
 
 import (
 	"encoding/json"

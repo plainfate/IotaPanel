@@ -16,7 +16,7 @@
 
 //go:build windows
 
-package main
+package plugin
 
 import "os"
 

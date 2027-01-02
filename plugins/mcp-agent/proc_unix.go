@@ -21,7 +21,7 @@
 // 会活下来变成孤儿进程，并仍然占着 stdout 管道；所以这里让子进程自成一组，
 // 超时/取消时按「进程组」一次性杀掉。Windows 见 proc_windows.go。
 
-package main
+package plugin
 
 import (
 	"os/exec"

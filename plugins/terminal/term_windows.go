@@ -25,7 +25,7 @@
 //   - GET /ws 返回 501 JSON，不建立 WebSocket。
 //
 // 页面本身仍可正常打开（静态资源与平台无关），只是交互区显示「该平台暂不支持」。
-package main
+package plugin
 
 import (
 	"encoding/json"

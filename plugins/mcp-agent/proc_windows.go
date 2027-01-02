@@ -20,7 +20,7 @@
 // 只 kill cmd.exe 会留下它派生的程序（并继续占着继承的 stdout 管道），
 // 所以超时/取消后交给 taskkill /T 按 PID 杀整棵树。Unix 见 proc_unix.go。
 
-package main
+package plugin
 
 import (
 	"os/exec"

@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package plugin
 
 // 本文件是 docker 侧的「纯逻辑层」：命令生成（plan*）、输出解析（parse*）、
 // 以及把 docker 的报错翻译成用户能照做的人话。

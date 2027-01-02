@@ -22,7 +22,7 @@
 //     手工条目只读展示，避免面板一保存就把别人的任务清掉；
 //   - 停用 = 把该行注释掉，而不是删除（用户随时能恢复）；
 //   - 每次保存前把旧内容备份到 logs/cron-backup-<时间>.txt，改坏了能人工找回来。
-package main
+package plugin
 
 import (
 	"bytes"
@@ -35,7 +35,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -720,22 +719,15 @@ func (s *server) routes() http.Handler {
 	return mux
 }
 
-func main() {
-	port := os.Getenv("PLUGIN_PORT")
-	bind := os.Getenv("PLUGIN_BIND")
-	if bind == "" {
-		bind = "127.0.0.1"
-	}
-	if port == "" {
-		log.Fatalf("[%s] 缺少 PLUGIN_PORT（应由面板注入）", pluginName)
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
+	if home == "" {
+		home = os.Getenv("PANEL_HOME")
+		if home != "" {
+			dataDir = filepath.Join(home, "logs")
+		}
 	}
 	path, _ := exec.LookPath("crontab")
 	srv := &server{run: execRunner{path: path}}
-
-	addr := net.JoinHostPort(bind, port)
-	httpSrv := &http.Server{Addr: addr, Handler: srv.routes(), ReadHeaderTimeout: 10 * time.Second}
-	log.Printf("[%s] 就绪: %s（crontab: %q，面板目录: %s）", pluginName, addr, path, home)
-	if err := httpSrv.ListenAndServe(); err != nil {
-		log.Fatalf("[%s] 监听失败: %v", pluginName, err)
-	}
+	return srv.routes()
 }

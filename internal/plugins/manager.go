@@ -17,11 +17,13 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,6 +119,12 @@ type Runtime struct {
 	// 避免它们拿到一个端口尚未监听的实例（表现为随机 502）。
 	ready    chan struct{}
 	readyErr error
+
+	// inproc 为 true 表示该插件运行在面板进程内（单进程模式），
+	// srv/stopFn 由 launchInProc 填充；cmd 为空。
+	inproc bool
+	srv    *http.Server
+	stopFn func()
 }
 
 type Status struct {
@@ -348,7 +356,9 @@ func (m *Manager) Start(name string) (*Runtime, error) {
 
 	// 进程退出时立刻清理运行条目：防止死进程残留（网关持续 502），
 	// 也避免空闲计时器对已死进程触发 killProc 而误伤被复用 PID 的无辜进程。
-	go m.reap(name, rt)
+	if rt.cmd != nil {
+		go m.reap(name, rt)
+	}
 
 	if !m.store.IsKeepalive(name) {
 		m.mu.Lock()
@@ -388,21 +398,6 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmdPath := filepath.Join(pluginDir, mf.Command)
-	if _, err := os.Stat(cmdPath); err != nil {
-		// Windows 兜底：manifest 写的是 bin/foo 而磁盘上是 bin/foo.exe 时也能启动。
-		// 正规打包流程（build.sh）会给 Windows 目标同时改好后缀，这里只是容错，
-		// 覆盖「手动拷贝插件目录」这类不经过打包脚本的路径。
-		if runtime.GOOS == "windows" && !strings.HasSuffix(cmdPath, ".exe") {
-			if _, e2 := os.Stat(cmdPath + ".exe"); e2 == nil {
-				cmdPath += ".exe"
-			} else {
-				return nil, fmt.Errorf("插件入口不存在: %s", mf.Command)
-			}
-		} else {
-			return nil, fmt.Errorf("插件入口不存在: %s", mf.Command)
-		}
-	}
 	// 端口分配要遍历当前占用（内存 + 端口探测），只需短暂持锁
 	m.mu.Lock()
 	port, err := m.allocPortLocked(mf.Bind)
@@ -429,6 +424,32 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 		}
 		m.mu.Unlock()
 	}()
+
+	// 单进程模式（0.4.0-beta.1）：官方内置插件直接链接在面板二进制里，
+	// 作为进程内 http.Handler 挂在本进程的独立监听端口上——一个进程承载多个插件，
+	// 不再为每个插件 fork 子进程。非内置（第三方外部进程）插件仍走原有子进程路径。
+	if def, ok := builtinPlugins[name]; ok {
+		rt, err := m.launchInProc(name, mf, port, def)
+		if err != nil {
+			return nil, err
+		}
+		launched = true
+		return rt, nil
+	}
+
+	cmdPath := filepath.Join(pluginDir, mf.Command)
+	if _, err := os.Stat(cmdPath); err != nil {
+		// Windows 兜底：manifest 写的是 bin/foo 而磁盘上是 bin/foo.exe 时也能启动。
+		if runtime.GOOS == "windows" && !strings.HasSuffix(cmdPath, ".exe") {
+			if _, e2 := os.Stat(cmdPath + ".exe"); e2 == nil {
+				cmdPath += ".exe"
+			} else {
+				return nil, fmt.Errorf("插件入口不存在: %s", mf.Command)
+			}
+		} else {
+			return nil, fmt.Errorf("插件入口不存在: %s", mf.Command)
+		}
+	}
 	logPath := filepath.Join(m.Home, "logs", "plugins", name+".log")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return nil, fmt.Errorf("创建插件日志目录失败: %w", err)
@@ -456,8 +477,6 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	}
 	fmt.Fprintf(logFile, "\n=== [%s] start, port=%d, pid=%d, %s ===\n",
 		name, port, cmd.Process.Pid, time.Now().Format(time.RFC3339))
-	// 子进程已持有自己的句柄副本，父进程这份要立刻关掉，
-	// 否则每次冷启动都泄漏一个 fd（日志轮转也会因此失败）
 	_ = logFile.Close()
 
 	rt := &Runtime{
@@ -467,8 +486,6 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	rt.startTick, _ = procStartTick(rt.pid)
 	rt.lastUse.Store(time.Now().UnixNano())
 
-	// 等端口就绪（冷启动等待窗口）。失败原因挂在 rt.readyErr 上再关闭 ready，
-	// 让所有等待者拿到同一个原因，而不是各自去猜。
 	if err := waitPort(mf.Bind, port, readinessTimeout); err != nil {
 		rt.readyErr = fmt.Errorf("插件启动超时（%v）：%s", readinessTimeout, startupTail(logPath))
 		close(rt.ready)
@@ -476,9 +493,6 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 		_ = cmd.Wait()
 		return nil, rt.readyErr
 	}
-	// 端口「有人在听」不等于「我们的插件在听」：若插件 bind 失败已退出，而恰好有别的
-	// 进程占着这个端口，waitPort 会误判就绪，请求就会串到别的服务上。这里复核一次
-	// 进程身份；已退出的直接判启动失败。
 	if !sameProcess(rt) {
 		rt.readyErr = fmt.Errorf("插件启动后立即退出：%s", startupTail(logPath))
 		close(rt.ready)
@@ -489,6 +503,62 @@ func (m *Manager) launch(name string) (*Runtime, error) {
 	close(rt.ready)
 	launched = true
 	return rt, nil
+}
+
+// launchInProc 以进程内 HTTP 服务的方式启动内置插件（单进程多插件模式）。
+// 插件 handler 由面板进程直接调用，监听端口仅用于复用现有网关/健康检查逻辑
+// （同进程回环端口，不产生任何子进程）。
+func (m *Manager) launchInProc(name string, mf *Manifest, port int, def builtinDef) (*Runtime, error) {
+	logPath := filepath.Join(m.Home, "logs", "plugins", name+".log")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		return nil, fmt.Errorf("创建插件日志目录失败: %w", err)
+	}
+	rotateLog(logPath, maxLogBytes)
+	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+		fmt.Fprintf(f, "=== [%s] start (in-process), port=%d, %s ===\n", name, port, time.Now().Format(time.RFC3339))
+		_ = f.Close()
+	}
+	// 内置插件以 os.Getenv("PANEL_HOME") 定位数据目录：面板进程统一注入当前 Home。
+	_ = os.Setenv("PANEL_HOME", m.Home)
+
+	bind := mf.Bind
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(port)))
+	if err != nil {
+		return nil, fmt.Errorf("内置插件监听失败: %w", err)
+	}
+	srv := &http.Server{Handler: def.handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	rt := &Runtime{
+		name: name, port: port, pid: os.Getpid(), bind: bind,
+		startedAt: time.Now(), ready: make(chan struct{}),
+		inproc: true, srv: srv, stopFn: def.stop,
+	}
+	rt.lastUse.Store(time.Now().UnixNano())
+	close(rt.ready)
+	return rt, nil
+}
+
+// stopRuntime 停止一个 Runtime：进程内插件关闭其 handler/服务器，外部插件发信号杀掉。
+func (m *Manager) stopRuntime(rt *Runtime) {
+	if rt == nil {
+		return
+	}
+	if !rt.inproc {
+		killProc(rt)
+		return
+	}
+	if rt.stopFn != nil {
+		rt.stopFn()
+	}
+	if rt.srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = rt.srv.Shutdown(ctx)
+		_ = rt.srv.Close()
+	}
 }
 
 // startupTail 取插件日志末尾若干行，用于拼「启动失败」的原因。
@@ -532,7 +602,7 @@ func (m *Manager) Stop(name string) error {
 	}
 	m.savePortMapLocked()
 	m.mu.Unlock()
-	killProc(rt)
+	m.stopRuntime(rt)
 	m.log.Info("plugin stopped", "plugin", name, "pid", rt.pid)
 	return nil
 }
@@ -739,7 +809,7 @@ func (m *Manager) armIdleLocked(rt *Runtime) {
 		delete(m.runtimes, rt.name)
 		m.savePortMapLocked()
 		m.mu.Unlock()
-		killProc(rt)
+		m.stopRuntime(rt)
 		m.log.Info("plugin idle-exited, memory released", "plugin", rt.name)
 	})
 }
@@ -797,6 +867,9 @@ func (m *Manager) readPortMap() (map[string]PortMapEntry, error) {
 func (m *Manager) savePortMapLocked() {
 	out := map[string]PortMapEntry{}
 	for name, rt := range m.runtimes {
+		if rt.inproc {
+			continue // 进程内插件随面板进程退出，无需 port-map 认领
+		}
 		out[name] = PortMapEntry{
 			Port:      rt.port,
 			PID:       rt.pid,

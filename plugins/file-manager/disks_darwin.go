@@ -16,7 +16,7 @@
 
 //go:build darwin
 
-package main
+package plugin
 
 import (
 	"net/http"

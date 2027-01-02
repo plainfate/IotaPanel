@@ -20,7 +20,7 @@
 //
 // Windows 没有 syscall.Statfs（也不存在 /proc），这里直接返回「不支持」的降级结果，
 // 让插件在 Windows 上仍可编译、可启动：页面展示其余指标，磁盘一项显示原因。
-package main
+package plugin
 
 import "errors"
 

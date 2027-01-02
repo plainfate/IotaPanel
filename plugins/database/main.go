@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package plugin
 
 import (
 	"embed"
@@ -23,7 +23,6 @@ import (
 	// （当 web/index.html 缺失时，编译期就会报错，而不是运行时给用户一个空白页。）
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -174,33 +173,14 @@ func (s *server) routes() http.Handler {
 	return mux
 }
 
-func main() {
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
 	home := os.Getenv("PANEL_HOME")
 	if home == "" {
 		home = "/data/panel"
 	}
-	port := os.Getenv("PLUGIN_PORT")
-	if port == "" {
-		log.Fatalf("[%s] 缺少 PLUGIN_PORT（应由面板注入）", pluginName)
-	}
-	bind := os.Getenv("PLUGIN_BIND")
-	if bind == "" {
-		bind = "127.0.0.1"
-	}
 	srv := newServer(execRunner{}, home)
 	srv.ensureConfig()
-	// 明文密码在启动时就地加密：不等「用户下次点保存」，
-	// 手工改过配置的机器可能一年都不会再点那次保存。
 	srv.migratePlaintextPasswords()
-
-	client := "（未检测到）"
-	if p, ok := srv.run.LookPath("mysql"); ok {
-		client = p
-	}
-	addr := net.JoinHostPort(bind, port)
-	httpSrv := &http.Server{Addr: addr, Handler: srv.routes(), ReadHeaderTimeout: 10 * time.Second}
-	logf("就绪: %s（面板目录: %s，mysql 客户端: %s）", addr, home, client)
-	if err := httpSrv.ListenAndServe(); err != nil {
-		log.Fatalf("[%s] 监听失败: %v", pluginName, err)
-	}
+	return srv.routes()
 }

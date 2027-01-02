@@ -14,7 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package plugin
 
 // 本文件只做纯逻辑：cron 表达式解析、说人话、算下次运行时间。
 // 独立成文件是为了能被单测完整覆盖——面板里最容易出错、也最该说人话的就是这层。

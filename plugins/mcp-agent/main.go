@@ -21,7 +21,7 @@
 //	只读：get_status / list_plugins / get_logs / get_metrics
 //	写操作（需面板管理员凭据，见 config.yaml）：plugin_action（start/stop/restart/keepalive）
 //	高危（默认关闭）：run_command（config.yaml 设 allow_shell: true 才可用）
-package main
+package plugin
 
 import (
 	"bytes"
@@ -45,13 +45,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -116,7 +114,8 @@ const (
 // 文案里刻意不带任何密码内容：它既会回给配置页，也会写进插件日志。
 var errNoJWTSecret = errors.New("读不到面板 JWT_SECRET（$PANEL_HOME/etc/.env），已拒绝以明文保存管理员密码；请先启动一次面板生成该文件，或先在配置里清空管理员密码")
 
-func main() {
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
 	home := os.Getenv("PANEL_HOME")
 	if home == "" {
 		home = "/data/panel"
@@ -124,30 +123,10 @@ func main() {
 	dir := filepath.Join(home, "etc", "mcp-agent")
 	os.MkdirAll(dir, 0o755)
 	token := loadToken(dir)
-	// 旧版本把面板管理员密码明文写在 config.yaml 里：启动时就地迁移成密文，
-	// 不等「用户下次点保存」——手工改过配置的机器可能一年都不会再点那次保存。
 	migratePlaintextPassword(home, dir)
 	cfg := loadConfig(home, dir)
-
 	pc := &panelClient{addr: cfg.PanelAddr, user: cfg.AdminUser, pass: cfg.AdminPassword, client: &http.Client{Timeout: 10 * time.Second}}
-
-	port := os.Getenv("PLUGIN_PORT")
-	if port == "" {
-		port = "19006"
-	}
-	bind := envOr("PLUGIN_BIND", "127.0.0.1")
-	mux := newMux(token, home, dir, cfg, pc)
-	srv := &http.Server{Addr: bind + ":" + port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		log.Printf("[mcp-agent] 就绪: %s（侧边栏「MCP Agent」查看连接信息；写操作可用: %v）", srv.Addr, cfg.AdminPassword != "")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("[mcp-agent] 服务异常: %v", err)
-		}
-	}()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
-	_ = srv.Close()
+	return newMux(token, home, dir, cfg, pc)
 }
 
 // newMux 组装全部路由，单独抽出来是为了让「哪些端点受回环限制」能被测试直接验证，

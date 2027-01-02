@@ -24,7 +24,7 @@
 // 编译得过、运行时明确返回 501 的降级实现，保证 GOOS=windows 也能构建。
 //
 // 安全：默认只监听 127.0.0.1，必须通过面板网关（登录后）访问。
-package main
+package plugin
 
 import (
 	"embed"
@@ -33,12 +33,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"os/user"
 	"runtime"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -98,29 +95,13 @@ func fromGateway(r *http.Request) bool {
 	return r.Header.Get("X-Panel-Plugin") == pluginName
 }
 
-func main() {
-	port := os.Getenv("PLUGIN_PORT")
-	bind := envOr("PLUGIN_BIND", "127.0.0.1")
-	if port == "" {
-		port = "19004" // 手动运行时使用默认端口
-	}
+// Handler returns the plugin HTTP handler (single-process mode: hosted by the panel process).
+func Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", handleStatic)
-	mux.HandleFunc("GET /api/info", handleInfo) // 平台能力探测（降级提示用）
+	mux.HandleFunc("GET /api/info", handleInfo)
 	mux.HandleFunc("GET /ws", handleWS)
-
-	addr := bind + ":" + port
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-		<-sig
-		server.Close()
-	}()
-	log.Printf("[terminal] listening on %s（平台支持: %v）", addr, platformTermSupported)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
-	}
+	return mux
 }
 
 // handleInfo 返回平台能力：前端据此在 Windows 等平台直接展示「暂不支持」，
